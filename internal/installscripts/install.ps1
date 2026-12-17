@@ -368,7 +368,10 @@ try {
     Allow-Service $binaryHome 'ReadAndExecute'
     Allow-Service $statePath 'Modify'
     Record-Resource 'task' $taskName
-    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $taskSettings -User 'NT AUTHORITY\LOCAL SERVICE' -RunLevel Limited
+    # Use the well-known SID: account names are localized (for example
+    # "NT-AUTORITAET\LOKALER DIENST" on German Windows).
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount -RunLevel Limited
+    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $taskSettings -Principal $taskPrincipal
     Start-ScheduledTask -TaskName $taskName
     Report-Step 'service'
     $stage = 'communication'
@@ -390,7 +393,8 @@ try {
     Write-Host "Installed $($script:Setup.name)`nServer: $($script:Setup.server)`nTask: $taskName`nUninstall: powershell -File install.ps1 --uninstall $($script:Setup.name)"
 } catch {
     # Do not print request bodies, codes, credentials, or arbitrary peer errors.
-    Write-Warning "Install failed at: $stage. Rolling back."
+    # Line number and exception type only; they hold no secrets.
+    Write-Warning "Install failed at: $stage (line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.GetType().FullName)). Rolling back."
 } finally {
     if ($armed -and -not $success) {
         try { $null = Server-Request 'POST' "/v1/onboard/$($script:Setup.session)/step" @{name=$stage;ok=$false;message='installer failed; local rollback attempted'} }

@@ -308,3 +308,16 @@ func TestPowerShellSplitCompatibleWithWindowsPowerShell(t *testing.T) {
 		}
 	}
 }
+
+// Account names such as "NT AUTHORITY\LOCAL SERVICE" are localized on
+// non-English Windows, so the task must name the account by SID.
+func TestPowerShellTaskUsesLocalServiceSID(t *testing.T) {
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, `-User 'NT AUTHORITY`) || !strings.Contains(s, `New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount`) {
+		t.Fatal("install.ps1 must register the task for LOCAL SERVICE by SID")
+	}
+}
