@@ -103,9 +103,24 @@ impl ServerCertVerifier for Pin {
     }
 }
 
+/// The TLS crypto provider for both directions (enroll/report client and the
+/// pull listener).
+///
+/// rustls 0.23.48 deprecates the *ring* provider because it has no
+/// post-quantum key exchange. We keep *ring* on purpose for now: the release
+/// build already handles its small C part on every agent target (cross gcc
+/// for ARMv7, clang for Windows ARM64), while aws-lc-rs would add CMake/NASM
+/// to that matrix. Both connections are pinned to a single known certificate
+/// fingerprint; recorded traffic still relies on classical key exchange. Switching to aws-lc-rs for hybrid PQ key exchange is a
+/// follow-up after v0.1.0.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 fn http_agent(fingerprint: &str) -> Result<ureq::Agent, String> {
     let want = parse_fingerprint(fingerprint)?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crypto_provider();
     let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
