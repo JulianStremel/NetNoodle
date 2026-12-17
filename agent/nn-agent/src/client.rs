@@ -107,10 +107,11 @@ impl ServerCertVerifier for Pin {
 /// pull listener).
 ///
 /// rustls 0.23.48 deprecates the *ring* provider because it has no
-/// post-quantum key exchange. We keep *ring* on purpose for now: it builds
-/// without a C toolchain (CMake/NASM) on every agent target, including
-/// Windows, and both connections are pinned to a single known certificate
-/// fingerprint. Switching to aws-lc-rs for hybrid PQ key exchange is a
+/// post-quantum key exchange. We keep *ring* on purpose for now: the release
+/// build already handles its small C part on every agent target (cross gcc
+/// for ARMv7, clang for Windows ARM64), while aws-lc-rs would add CMake/NASM
+/// to that matrix. Both connections are pinned to a single known certificate
+/// fingerprint; recorded traffic still relies on classical key exchange. Switching to aws-lc-rs for hybrid PQ key exchange is a
 /// follow-up after v0.1.0.
 #[allow(deprecated)]
 pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
