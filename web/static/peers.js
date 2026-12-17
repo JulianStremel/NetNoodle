@@ -24,6 +24,61 @@ function pairHelp(r) {
     el("p", { class: "muted" }, `The code is valid until ${fmtTime(r.expires)}. Use it one time only.`));
 }
 
+function copyBlock(title, value) {
+  const note = el("span", { class: "muted" });
+  return el("div", {}, el("h3", {}, title),
+    el("pre", { class: "mono" }, value),
+    el("button", { type: "button", class: "link", onclick: async (event) => {
+      try { await navigator.clipboard.writeText(value); event.target.textContent = "Copied"; }
+      catch { note.textContent = " Copy failed. Select and copy the text above."; }
+    } }, `Copy ${title.toLowerCase()}`), note);
+}
+
+// removeCard asks for confirmation and removes a peer for good. Afterwards
+// it shows the command that removes the installation from the device.
+function removeCard(p, out) {
+  const forget = el("input", { type: "checkbox" });
+  const keep = el("input", { type: "checkbox" });
+  const password = el("input", { type: "password", required: true, maxlength: "1024", autocomplete: "current-password" });
+  const message = el("p", { class: "error", role: "alert" });
+  const submit = el("button", { type: "submit", class: "danger" }, `Remove ${p.name}`);
+  const actor = p.role === "actor";
+  const done = (r) => {
+    const res = r.result;
+    const facts = [`${res.peer.name} is removed. Its token no longer works and the name can be used again.`];
+    if (res.cancelled_orders) facts.push(`${res.cancelled_orders} queued orders were cancelled; their proposals need a new approval.`);
+    if (res.active_actions) facts.push(`${res.active_actions} actions stay in effect on the network. Undo them by hand if needed.`);
+    if (res.devices_removed) facts.push(`${res.devices_removed} devices that only this peer reported were deleted.`);
+    if (res.devices_kept) facts.push(`${res.devices_kept} devices were kept because orders refer to them.`);
+    const parts = [el("h2", {}, "Peer removed"), ...facts.map((f) => el("p", {}, f))];
+    if (r.uninstall) {
+      parts.push(el("p", { class: "muted" }, "If the peer was installed with Add peer, run this command on the device to remove the service, files and user. On Linux, run it as a user with sudo; on Windows, in PowerShell as Administrator."),
+        copyBlock("Linux command", r.uninstall.linux), copyBlock("Windows command", r.uninstall.windows));
+    }
+    out.replaceChildren(el("div", { class: "card" }, parts, el("button", { type: "button", onclick: () => location.reload() }, "Done")));
+  };
+  const form = el("form", { onsubmit: async (event) => {
+    event.preventDefault();
+    message.textContent = "";
+    submit.disabled = true;
+    try {
+      const r = await api(`/api/peers/${p.id}/remove`, { method: "POST", body: { name: p.name, password: password.value, keep_actions: keep.checked, forget_devices: forget.checked } });
+      done(r);
+    } catch (error) { message.textContent = error.message; submit.disabled = false; }
+    finally { password.value = ""; }
+  } },
+  el("p", {}, `This removes ${p.role} ${p.name} from the server: its token stops working, its join tokens, open installation and pull pairing end, and the name becomes free. This cannot be undone.`),
+  actor ? el("p", { class: "muted" }, "An actor with actions in effect is refused. Revert its actions on the Actions page first, or keep them.") : null,
+  el("label", {}, forget, " Also delete the devices that only this peer reported (default: keep them as history)"),
+  actor ? el("label", {}, keep, " Keep its actions in effect and remove it anyway") : null,
+  el("label", {}, "Confirm your password", password),
+  el("p", {}, submit, " ", el("button", { type: "button", class: "link", onclick: () => out.replaceChildren() }, "Cancel")),
+  message);
+  out.replaceChildren(el("div", { class: "card" }, el("h2", {}, `Remove peer ${p.name}`), form));
+  out.scrollIntoView({ behavior: "smooth", block: "start" });
+  password.focus();
+}
+
 function pullCard(data, out) {
   const card = el("div", { class: "card" });
   const draw = (d) => {
@@ -89,7 +144,8 @@ function pullCard(data, out) {
                   out.replaceChildren(pairHelp(await api(`/api/pull-peers/${p.id}/pair`, { method: "POST", body: {} })));
                   await refresh();
                 },
-              }, "New pairing code")),
+              }, "New pairing code"), " ",
+              el("button", { class: "link", onclick: () => removeCard(p, out) }, "Remove")),
           },
         ], d.peers),
       el("p", { class: "muted" }, "Server pull certificate fingerprint: ", el("span", { class: "mono" }, d.client_fingerprint || "")),
@@ -167,6 +223,7 @@ async function page(root) {
   root.append(onboardWizard());
   const [peers, tokens, pulls] = await Promise.all([api("/api/peers"), api("/api/join-tokens"), api("/api/pull-peers")]);
   const out = el("div");
+  const removeOut = el("div");
   const tokensCard = el("div", { class: "card" });
   const drawTokens = (list) => tokensCard.replaceChildren(el("h2", {}, `Active join tokens (${list.length})`),
     list.length === 0 ? el("p", { class: "muted" }, "None.") :
@@ -230,15 +287,17 @@ async function page(root) {
         { title: "Status", render: (p) => el("span", { class: p.disabled ? "pill bad" : "pill ok" }, p.disabled ? "disabled" : "active") },
         {
           title: "",
-          render: (p) => el("button", {
-            class: "link",
-            onclick: async () => {
-              await api(`/api/peers/${p.id}/${p.disabled ? "enable" : "disable"}`, { method: "POST", body: {} });
-              location.reload();
-            },
-          }, p.disabled ? "Enable" : "Disable"),
+          render: (p) => el("span", {},
+            el("button", {
+              class: "link",
+              onclick: async () => {
+                await api(`/api/peers/${p.id}/${p.disabled ? "enable" : "disable"}`, { method: "POST", body: {} });
+                location.reload();
+              },
+            }, p.disabled ? "Enable" : "Disable"), " ",
+            el("button", { class: "link", onclick: () => removeCard(p, removeOut) }, "Remove")),
         },
-      ], peers)));
+      ], peers)), removeOut);
 
   root.append(tokensCard);
   drawTokens(tokens);

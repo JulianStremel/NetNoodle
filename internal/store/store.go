@@ -113,6 +113,40 @@ type Peers interface {
 	TouchPeer(ctx context.Context, id int64, now time.Time) error
 	ListPeers(ctx context.Context) ([]Peer, error)
 	SetPeerDisabled(ctx context.Context, id int64, disabled bool) error
+	// RemovePeer removes a peer for good: it revokes its token, ends its
+	// join tokens, open installations and pull pairing, and frees its name.
+	// An actor with actions in effect is refused with ErrActiveActions
+	// unless opts.KeepActions is set; the result then holds the count.
+	// ErrNotFound if no peer has this ID and opts.Name.
+	RemovePeer(ctx context.Context, id int64, opts RemovePeerOptions, now time.Time) (RemovePeerResult, error)
+}
+
+// ErrActiveActions means that an actor still has actions in effect.
+var ErrActiveActions = errors.New("actor has actions in effect")
+
+// RemovePeerOptions selects what RemovePeer does with actions and devices.
+type RemovePeerOptions struct {
+	// Name must be the peer's current name. It guards against a reused ID.
+	Name string `json:"name"`
+	// KeepActions removes an actor although its actions stay in effect.
+	// Its queued orders are cancelled and their proposals need a new
+	// approval.
+	KeepActions bool `json:"keep_actions"`
+	// ForgetDevices deletes the devices that only this peer reported.
+	// Devices that orders refer to are kept.
+	ForgetDevices bool `json:"forget_devices"`
+}
+
+// RemovePeerResult reports what RemovePeer did.
+type RemovePeerResult struct {
+	Peer Peer `json:"peer"`
+	// Retained is true when orders refer to the peer: its row stays,
+	// disabled, with a revoked token and the name "<name> (removed #<id>)".
+	Retained        bool `json:"retained"`
+	ActiveActions   int  `json:"active_actions"`
+	CancelledOrders int  `json:"cancelled_orders"`
+	DevicesRemoved  int  `json:"devices_removed"`
+	DevicesKept     int  `json:"devices_kept"`
 }
 
 // PullPeer is an agent peer that the server pulls reports from.

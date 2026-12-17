@@ -207,7 +207,9 @@ Assert-TrustedPath $script:BinaryRoot
 if ($Uninstall) {
     if ($Uninstall -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') { throw 'Invalid name.' }
     $script:Journal = Join-Path $script:InstallRoot "$Uninstall.journal"
-    if (Test-Path -LiteralPath $script:InstallRoot) { Protect-InstallRoot; Remove-Install }
+    if (Test-Path -LiteralPath $script:InstallRoot) { Protect-InstallRoot }
+    if (-not (Test-Path -LiteralPath $script:Journal)) { Write-Host "No install named $Uninstall on this device. Nothing to remove."; exit }
+    Remove-Install
     exit
 }
 if (-not $ExpectedServer -or -not $ExpectedSPKI -or -not $ExpectedFingerprint) { throw 'Missing bootstrap trust values; use the pinned one-liner.' }

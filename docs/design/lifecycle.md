@@ -109,6 +109,8 @@ idle → downloading → staged → swapped → healthy → idle
 
 ### 5.3 Server side: decommission a peer
 
+Status: done as **Remove** on the Peers page (refer to [Remove a peer](../guide/agents.md#remove-a-peer)). The actor does not revert its actions itself yet; the server refuses removal while actions are in effect, unless the operator keeps them.
+
 "Decommission" on the Peers page:
 
 - disables the token or the pull pairing, deletes its join tokens;

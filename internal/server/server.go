@@ -121,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/peers", requireUser(s.handleListPeers))
 	mux.HandleFunc("POST /api/peers/{id}/disable", requireUser(s.handleSetPeerDisabled(true)))
 	mux.HandleFunc("POST /api/peers/{id}/enable", requireUser(s.handleSetPeerDisabled(false)))
+	mux.HandleFunc("POST /api/peers/{id}/remove", requireUser(s.handleRemovePeer))
 	mux.HandleFunc("GET /api/pull-peers", requireUser(s.handleListPullPeers))
 	mux.HandleFunc("POST /api/pull-peers", requireUser(s.handleCreatePullPeer))
 	mux.HandleFunc("POST /api/pull-peers/{id}/pair", requireUser(s.handleNewPairCode))

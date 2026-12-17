@@ -174,6 +174,62 @@ func (s *Server) handleSetPeerDisabled(disabled bool) http.HandlerFunc {
 	}
 }
 
+// handleRemovePeer is POST /api/peers/{id}/remove. It removes a peer for
+// good (docs/design/lifecycle.md, 5.3) and returns the command that removes
+// the installation from the device.
+func (s *Server) handleRemovePeer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	var req struct {
+		store.RemovePeerOptions
+		Password string `json:"password"`
+	}
+	if readJSON(r, &req) != nil || len(req.Password) > 1024 || req.Name == "" || len(req.Name) > 255 {
+		writeErr(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if !s.updateStepUp(w, r, req.Password) {
+		return
+	}
+	res, err := s.st.RemovePeer(r.Context(), id, req.RemovePeerOptions, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "no such peer")
+		return
+	case errors.Is(err, store.ErrActiveActions):
+		writeErr(w, http.StatusConflict, "this actor has "+strconv.Itoa(res.ActiveActions)+" actions in effect; revert them on the Actions page first, or keep them")
+		return
+	case err != nil:
+		writeErr(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	u, _ := userFrom(r.Context())
+	summary := "peer " + res.Peer.Name + " (" + res.Peer.Role + ") removed"
+	if res.ActiveActions > 0 {
+		summary += "; " + strconv.Itoa(res.ActiveActions) + " actions stay in effect"
+	}
+	if res.DevicesRemoved > 0 {
+		summary += "; " + strconv.Itoa(res.DevicesRemoved) + " devices deleted"
+	}
+	s.event(r.Context(), "peer.removed", u.Name, summary)
+	if res.Peer.Role == store.RoleActor {
+		s.kickPlanner()
+	}
+	out := map[string]any{"result": res}
+	origin, okOrigin := serverOrigin(r)
+	if spki, err := s.installPins(); err == nil && okOrigin && peerNameRE.MatchString(res.Peer.Name) {
+		server := origin.String()
+		out["uninstall"] = map[string]string{
+			"linux":   uninstallOneLiner(server, "linux", spki, s.fingerprint, res.Peer.Name),
+			"windows": uninstallOneLiner(server, "windows", spki, s.fingerprint, res.Peer.Name),
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) handleListJoinTokens(w http.ResponseWriter, r *http.Request) {
 	js, err := s.st.ListJoinTokens(r.Context(), s.now())
 	if err != nil {
