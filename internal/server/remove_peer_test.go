@@ -23,7 +23,7 @@ func TestRemovePeer(t *testing.T) {
 		b, _ := json.Marshal(body)
 		return doJSON(t, c, "POST", fmt.Sprintf("%s/api/peers/%d/remove", ts.URL, id), "", string(b), out)
 	}
-	if got := remove(1, map[string]any{"name": "web01", "password": pw}, nil); got != 401 {
+	if got := remove(1, map[string]any{"name": "web01", "created": s.now(), "password": pw}, nil); got != 401 {
 		t.Fatalf("unauthenticated removal: %d", got)
 	}
 	doJSON(t, c, "POST", ts.URL+"/api/login", "", fmt.Sprintf(`{"user":"admin","password":%q}`, pw), nil)
@@ -41,22 +41,25 @@ func TestRemovePeer(t *testing.T) {
 	if err != nil || len(peers) != 1 {
 		t.Fatal(peers, err)
 	}
-	id := peers[0].ID
+	id, created := peers[0].ID, peers[0].Created
 
-	if got := remove(id, map[string]any{"name": "web01", "password": "wrong"}, nil); got != 403 {
+	if got := remove(id, map[string]any{"name": "web01", "created": created, "password": "wrong"}, nil); got != 403 {
 		t.Fatalf("wrong password: %d", got)
 	}
-	if got := remove(id, map[string]any{"name": "other", "password": pw}, nil); got != 404 {
+	if got := remove(id, map[string]any{"name": "other", "created": created, "password": pw}, nil); got != 404 {
 		t.Fatalf("wrong name: %d", got)
 	}
 	if got := remove(id, map[string]any{"password": pw}, nil); got != 400 {
 		t.Fatalf("missing name: %d", got)
 	}
+	if got := remove(id, map[string]any{"name": "web01", "password": pw}, nil); got != 400 {
+		t.Fatalf("missing creation time: %d", got)
+	}
 	var res struct {
 		Result    store.RemovePeerResult `json:"result"`
 		Uninstall map[string]string      `json:"uninstall"`
 	}
-	if got := remove(id, map[string]any{"name": "web01", "password": pw}, &res); got != 200 {
+	if got := remove(id, map[string]any{"name": "web01", "created": created, "password": pw}, &res); got != 200 {
 		t.Fatalf("remove: %d", got)
 	}
 	spki, err := s.installPins()
@@ -71,7 +74,7 @@ func TestRemovePeer(t *testing.T) {
 	if got := doJSON(t, ts.Client(), "POST", ts.URL+"/v1/observations", agent.Token, obs, nil); got != 401 {
 		t.Fatalf("removed peer still reports: %d", got)
 	}
-	if got := remove(id, map[string]any{"name": "web01", "password": pw}, nil); got != 404 {
+	if got := remove(id, map[string]any{"name": "web01", "created": created, "password": pw}, nil); got != 404 {
 		t.Fatalf("second removal: %d", got)
 	}
 	events, err := s.st.ListEvents(t.Context(), 10)
@@ -113,7 +116,7 @@ func TestRemoveActorWithActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := func(keep bool) string {
-		b, _ := json.Marshal(map[string]any{"name": "fw", "password": pw, "keep_actions": keep})
+		b, _ := json.Marshal(map[string]any{"name": "fw", "created": p.Created, "password": pw, "keep_actions": keep})
 		return string(b)
 	}
 	var e struct{ Error string }

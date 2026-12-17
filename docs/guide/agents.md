@@ -39,7 +39,16 @@ Actors: an actor with actions in effect (isolations or blocks that were not reve
 
 Devices that orders refer to are never deleted, also when you select the option.
 
-API: `POST /api/peers/{id}/remove` with `{"name": "<current name>", "password": "...", "keep_actions": false, "forget_devices": false}`. The name guards against a peer ID that was reused.
+Queued orders whose finding came back in the meantime have a newer proposal; the old proposal then ends as `failed`. A removed actor gets no new orders, also when the planner chose it just before the removal.
+
+Limits:
+
+- A join token without a fixed name and with uses left can enroll a peer with the same name again. Revoke it under **Active join tokens** if you no longer need it.
+- A peer added again under the same name continues the devices of the old peer (agent identity is the name). Use another name for a different host.
+- The uninstall command selects the install on the device by name. Run it before you add a peer with the same name on that device again.
+- A report that the peer sent just before the removal can still be stored.
+
+API: `POST /api/peers/{id}/remove` with `{"name": "<current name>", "created": "<creation time from GET /api/peers>", "password": "...", "keep_actions": false, "forget_devices": false}`. Name and creation time guard against a peer ID that SQLite reused for a new peer.
 
 ## Procedure: enroll a scanner
 

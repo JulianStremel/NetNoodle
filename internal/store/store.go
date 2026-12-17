@@ -128,6 +128,9 @@ var ErrActiveActions = errors.New("actor has actions in effect")
 type RemovePeerOptions struct {
 	// Name must be the peer's current name. It guards against a reused ID.
 	Name string `json:"name"`
+	// Created must be the peer's creation time. A peer that got a reused
+	// ID and the same name has another one.
+	Created time.Time `json:"created"`
 	// KeepActions removes an actor although its actions stay in effect.
 	// Its queued orders are cancelled and their proposals need a new
 	// approval.

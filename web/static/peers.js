@@ -62,7 +62,7 @@ function removeCard(p, out) {
     message.textContent = "";
     submit.disabled = true;
     try {
-      const r = await api(`/api/peers/${p.id}/remove`, { method: "POST", body: { name: p.name, password: password.value, keep_actions: keep.checked, forget_devices: forget.checked } });
+      const r = await api(`/api/peers/${p.id}/remove`, { method: "POST", body: { name: p.name, created: p.created, password: password.value, keep_actions: keep.checked, forget_devices: forget.checked } });
       done(r);
     } catch (error) { message.textContent = error.message; submit.disabled = false; }
     finally { password.value = ""; }

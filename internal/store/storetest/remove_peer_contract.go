@@ -43,7 +43,7 @@ func testRemovePeerAgent(t *testing.T, open func(*testing.T) store.Store) {
 	shared := ingest(t, st, "web01", now, false, proto.Entity{Identifiers: []proto.Identifier{strong("serial", "shared")}}).Devices[0]
 	ingest(t, st, "scan", now, false, proto.Entity{Identifiers: []proto.Identifier{strong("serial", "shared")}})
 
-	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "web01", ForgetDevices: true}, now)
+	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "web01", Created: p.Created, ForgetDevices: true}, now)
 	must(t, err)
 	if res.Retained || res.Peer.Name != "web01" || res.DevicesRemoved != 1 || res.DevicesKept != 0 {
 		t.Fatalf("result: %+v", res)
@@ -68,11 +68,19 @@ func testRemovePeerAgent(t *testing.T, open func(*testing.T) store.Store) {
 	if again.Name != "web01" {
 		t.Fatal(again)
 	}
-	if _, err := st.RemovePeer(ctx, again.ID, store.RemovePeerOptions{Name: "other"}, now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := st.RemovePeer(ctx, again.ID, store.RemovePeerOptions{Name: "other", Created: again.Created}, now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("removal with a wrong name: %v", err)
 	}
 	if !peerListed(t, st, again.ID) {
 		t.Fatal("removal with a wrong name changed the peer")
+	}
+	// A stale form for the old peer must not remove a replacement that got
+	// the same name and possibly the same ID.
+	if _, err := st.RemovePeer(ctx, again.ID, store.RemovePeerOptions{Name: "web01", Created: p.Created.Add(-time.Second)}, now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("removal with a stale creation time: %v", err)
+	}
+	if !peerListed(t, st, again.ID) {
+		t.Fatal("stale removal changed the replacement")
 	}
 }
 
@@ -80,7 +88,7 @@ func testRemovePeerKeepsDevicesByDefault(t *testing.T, open func(*testing.T) sto
 	st, ctx, now := open(t), context.Background(), time.Now().UTC()
 	p := enrollAs(t, st, store.RoleSource, "scan2", "scan2-token", now)
 	id := ingest(t, st, "scan2", now, false, proto.Entity{Identifiers: []proto.Identifier{strong("serial", "kept")}}).Devices[0]
-	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "scan2"}, now)
+	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "scan2", Created: p.Created}, now)
 	must(t, err)
 	if res.DevicesRemoved != 0 {
 		t.Fatal(res)
@@ -101,7 +109,7 @@ func testRemovePeerActor(t *testing.T, open func(*testing.T) store.Store) {
 	queued := newOrder(t, st, now, "queued", p)
 	must(t, st.QueueOrder(ctx, queued))
 
-	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw"}, now)
+	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created}, now)
 	if !errors.Is(err, store.ErrActiveActions) || res.ActiveActions != 1 {
 		t.Fatalf("removal with an action in effect: %+v, %v", res, err)
 	}
@@ -109,7 +117,7 @@ func testRemovePeerActor(t *testing.T, open func(*testing.T) store.Store) {
 		t.Fatal("refused removal changed the peer")
 	}
 
-	res, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", KeepActions: true}, now)
+	res, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created, KeepActions: true}, now)
 	must(t, err)
 	if !res.Retained || res.ActiveActions != 1 || res.CancelledOrders != 1 {
 		t.Fatalf("result: %+v", res)
@@ -149,12 +157,12 @@ func testRemovePeerActor(t *testing.T, open func(*testing.T) store.Store) {
 	if again.ID == p.ID || again.Name != "fw" {
 		t.Fatal(again)
 	}
-	if _, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", KeepActions: true}, now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created, KeepActions: true}, now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("second removal: %v", err)
 	}
 	// Devices that orders refer to stay, also with ForgetDevices.
 	scan := enrollAs(t, st, store.RoleSource, "scan", "scan-token", now)
-	res, err = st.RemovePeer(ctx, scan.ID, store.RemovePeerOptions{Name: "scan", ForgetDevices: true}, now)
+	res, err = st.RemovePeer(ctx, scan.ID, store.RemovePeerOptions{Name: "scan", Created: scan.Created, ForgetDevices: true}, now)
 	must(t, err)
 	if res.DevicesKept != 2 || res.DevicesRemoved != 0 {
 		t.Fatalf("devices with orders: %+v", res)
@@ -170,7 +178,7 @@ func testRemovePeerOpenInstallation(t *testing.T, open func(*testing.T) store.St
 	if !p.Provisional {
 		t.Fatal(p)
 	}
-	_, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "half"}, now)
+	_, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "half", Created: p.Created}, now)
 	must(t, err)
 	got, err := st.GetOnboard(ctx, o.ID)
 	must(t, err)
@@ -183,7 +191,7 @@ func testRemovePeerPull(t *testing.T, open func(*testing.T) store.Store) {
 	st, ctx, now := open(t), context.Background(), time.Now().UTC()
 	p, err := st.CreatePullPeer(ctx, store.PullPeer{Peer: store.Peer{Name: "dmz", Role: store.RoleAgent}, Transport: "https", Address: "10.0.0.1:7444", Interval: time.Hour, NextPull: now}, []byte("dmz-token"), now)
 	must(t, err)
-	_, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "dmz"}, now)
+	_, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "dmz", Created: p.Created}, now)
 	must(t, err)
 	if _, err := st.GetPullPeer(ctx, p.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("pull peer survived: %v", err)
@@ -192,5 +200,69 @@ func testRemovePeerPull(t *testing.T, open func(*testing.T) store.Store) {
 	must(t, err)
 	if len(due) != 0 {
 		t.Fatal(due)
+	}
+}
+
+func testRemovePeerScheduledRevertCounts(t *testing.T, open func(*testing.T) store.Store) {
+	st, ctx, now := open(t), context.Background(), time.Now().UTC()
+	p := actor(t, st, "fw", now)
+	o := newOrder(t, st, now, "late-failure", p)
+	must(t, st.QueueOrder(ctx, o))
+	_, err := st.SendOrders(ctx, p.ID, now, false)
+	must(t, err)
+	// No result in time: uncertain, with a precautionary revert. A late
+	// failure keeps that revert scheduled.
+	must(t, st.ExpireOrders(ctx, o.NotAfter))
+	late := o.NotAfter.Add(time.Minute)
+	must(t, st.FinishOrder(ctx, p.ID, proto.OrderResult{OrderID: o.ID, Status: proto.OrderFailed, At: late}, late))
+	got, err := st.GetOrder(ctx, o.ID)
+	must(t, err)
+	if got.State != "failed" || got.RevertDueAt.IsZero() {
+		t.Fatalf("setup: %+v", got)
+	}
+	res, err := st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created}, late)
+	if !errors.Is(err, store.ErrActiveActions) || res.ActiveActions != 1 {
+		t.Fatalf("scheduled revert not counted: %+v, %v", res, err)
+	}
+}
+
+func testRemovePeerProposalCollision(t *testing.T, open func(*testing.T) store.Store) {
+	st, ctx, now := open(t), context.Background(), time.Now().UTC()
+	p := actor(t, st, "fw", now)
+	o := newOrder(t, st, now, "queued", p)
+	must(t, st.QueueOrder(ctx, o))
+	old, err := st.GetProposal(ctx, o.ProposalID)
+	must(t, err)
+	// The finding is fixed while the order is queued, then comes back: a
+	// newer open proposal for the same finding.
+	must(t, st.ResolveProposals(ctx, old.DeviceID, nil))
+	newer, _, err := st.UpsertProposal(ctx, store.Proposal{DeviceID: old.DeviceID, VulnID: old.VulnID, Action: old.Action, Tier: "approve", State: "pending", CreatedAt: now})
+	must(t, err)
+	if newer.ID == old.ID {
+		t.Fatalf("setup: %+v", newer)
+	}
+	if _, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created}, now); err != nil {
+		t.Fatalf("removal with a newer open proposal: %v", err)
+	}
+	got, err := st.GetProposal(ctx, old.ID)
+	must(t, err)
+	if got.State != "failed" {
+		t.Fatal(got)
+	}
+}
+
+func testQueueOrderRefusesRemovedActor(t *testing.T, open func(*testing.T) store.Store) {
+	st, ctx, now := open(t), context.Background(), time.Now().UTC()
+	p := actor(t, st, "fw", now)
+	done := newOrder(t, st, now, "history", p)
+	must(t, st.QueueOrder(ctx, done))
+	_, err := st.SendOrders(ctx, p.ID, now, false)
+	must(t, err)
+	must(t, st.FinishOrder(ctx, p.ID, proto.OrderResult{OrderID: done.ID, Status: proto.OrderFailed, At: now}, now))
+	late := newOrder(t, st, now, "late", p)
+	_, err = st.RemovePeer(ctx, p.ID, store.RemovePeerOptions{Name: "fw", Created: p.Created}, now)
+	must(t, err)
+	if err := st.QueueOrder(ctx, late); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("order queued for a removed actor: %v", err)
 	}
 }

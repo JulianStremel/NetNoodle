@@ -187,7 +187,7 @@ func (s *Server) handleRemovePeer(w http.ResponseWriter, r *http.Request) {
 		store.RemovePeerOptions
 		Password string `json:"password"`
 	}
-	if readJSON(r, &req) != nil || len(req.Password) > 1024 || req.Name == "" || len(req.Name) > 255 {
+	if readJSON(r, &req) != nil || len(req.Password) > 1024 || req.Name == "" || len(req.Name) > 255 || req.Created.IsZero() {
 		writeErr(w, http.StatusBadRequest, "invalid request")
 		return
 	}
@@ -214,7 +214,8 @@ func (s *Server) handleRemovePeer(w http.ResponseWriter, r *http.Request) {
 	if res.DevicesRemoved > 0 {
 		summary += "; " + strconv.Itoa(res.DevicesRemoved) + " devices deleted"
 	}
-	s.event(r.Context(), "peer.removed", u.Name, summary)
+	// The removal is committed; record it also if the client went away.
+	s.event(context.WithoutCancel(r.Context()), "peer.removed", u.Name, summary)
 	if res.Peer.Role == store.RoleActor {
 		s.kickPlanner()
 	}

@@ -166,10 +166,11 @@ func (s *DB) SetPeerVersion(ctx context.Context, id int64, version string) error
 }
 
 // activeActionsSQL counts an actor's actions that may still be in effect:
-// revertible orders that ran or may have run and were not reverted, and
-// reverts that are still open.
+// revertible orders that ran or may have run and were not reverted, failed
+// orders with a precautionary revert still scheduled, and open reverts.
 const activeActionsSQL = `SELECT COUNT(*) FROM orders WHERE actor_peer_id=? AND (
 	(revert=0 AND reverted=0 AND revert_action<>'' AND state IN ('sent','done','uncertain'))
+	OR (revert=0 AND reverted=0 AND revert_action<>'' AND state='failed' AND revert_due_at<>'')
 	OR (revert=1 AND state IN ('queued','sent')))`
 
 // RemovePeer removes a peer in one transaction. See store.Peers.
@@ -185,6 +186,11 @@ func (s *DB) RemovePeer(ctx context.Context, id int64, opts store.RemovePeerOpti
 	if err != nil {
 		return res, err
 	}
+	// A reused ID with the same name is another peer; it has another
+	// creation time.
+	if !p.Created.Equal(opts.Created) {
+		return res, store.ErrNotFound
+	}
 	res.Peer = p
 	if err = tx.QueryRowContext(ctx, activeActionsSQL, id).Scan(&res.ActiveActions); err != nil {
 		return res, err
@@ -193,9 +199,16 @@ func (s *DB) RemovePeer(ctx context.Context, id int64, opts store.RemovePeerOpti
 		return res, store.ErrActiveActions
 	}
 	// Queued orders can no longer be delivered. Their proposals need a new
-	// approval, as after the kill switch.
+	// approval, as after the kill switch. A proposal whose finding came back
+	// meanwhile has a newer open proposal; it ends as failed instead.
+	const queuedProposals = `id IN (SELECT proposal_id FROM orders WHERE actor_peer_id=? AND state='queued' AND revert=0)`
+	const newerOpen = `EXISTS(SELECT 1 FROM proposals q WHERE q.id<>proposals.id AND q.device_id=proposals.device_id AND q.vuln_id=proposals.vuln_id AND q.action=proposals.action AND q.merge_key=proposals.merge_key
+		AND q.state NOT IN ('approved','rejected','ordered','done','failed','no-actor','reverted','resolved'))`
+	if _, err = tx.ExecContext(ctx, `UPDATE proposals SET state='failed',reason='actor removed',updated_at=? WHERE `+queuedProposals+` AND `+newerOpen, ts(now), id); err != nil {
+		return res, err
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE proposals SET state='pending',tier='approve',target_snapshot='[]',target_reported_elsewhere='{}',override_agent_only=0,decided_user='',decided_at='',reason='actor removed',updated_at=?,expires_at=?
-		WHERE id IN (SELECT proposal_id FROM orders WHERE actor_peer_id=? AND state='queued' AND revert=0)`, ts(now), ts(now.Add(7*24*time.Hour)), id); err != nil {
+		WHERE `+queuedProposals+` AND NOT `+newerOpen, ts(now), ts(now.Add(7*24*time.Hour)), id); err != nil {
 		return res, err
 	}
 	r, err := tx.ExecContext(ctx, `UPDATE orders SET state='cancelled',message='actor removed',done_at=? WHERE actor_peer_id=? AND state='queued'`, ts(now), id)
