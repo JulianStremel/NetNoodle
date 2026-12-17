@@ -12,7 +12,7 @@ function Read-SetupCode([string]$Value) {
     $fields = @{}
     $knownKeys = @('server','fingerprint','spki','session','secret','token','name','kind','version','expires')
     foreach ($line in $decoded.TrimEnd("`n").Split("`n")) {
-        $pair = $line.Split(@('='), 2)
+        $pair = $line.Split([char[]]'=', 2)
         if ($pair.Count -ne 2 -or $pair[1] -match '[\x00\r]') { throw 'Invalid setup line.' }
         if ($knownKeys -cnotcontains $pair[0]) { continue }
         if ($fields.ContainsKey($pair[0])) { throw 'Duplicate setup key.' }
@@ -122,7 +122,7 @@ function Remove-Install {
     $bad = $false
     foreach ($entry in $entries) {
         try {
-            $pair = $entry.Split(@('|'), 2)
+            $pair = $entry.Split([char[]]'|', 2)
             if ($pair.Count -ne 2) { throw 'Invalid journal.' }
             if ($pair[0] -eq 'task') {
                 if ($pair[1] -cnotmatch '^nn-[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') { throw 'Invalid task name.' }
