@@ -152,6 +152,15 @@ func (s *DB) QueueOrder(ctx context.Context, o store.Order) error {
 		return e
 	}
 	defer tx.Rollback()
+	// A removed actor never gets new orders, also when the planner chose it
+	// before the removal committed.
+	var live bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM peers WHERE id=? AND removed_at='')`, o.ActorPeerID).Scan(&live); e != nil {
+		return e
+	}
+	if !live {
+		return store.ErrConflict
+	}
 	var state string
 	if e = tx.QueryRowContext(ctx, `SELECT state FROM proposals WHERE id=?`, o.ProposalID).Scan(&state); e != nil {
 		return notFound(e)

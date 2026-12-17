@@ -19,7 +19,36 @@ The server is fully trusted for installs: it supplies the privileged installer a
 
 For automation, provide `NN_SETUP_CODE` in a protected privileged environment and use `--yes`. `--code` is refused: a value on the command line can enter shell history, process listings and logs. Prefer the hidden interactive prompt; do not log setup codes or environment secrets. `--yes` refuses prompts for local settings/secrets and repair confirmation. Preserve the bootstrap values from the generated command. For pull agents, enter the server-reachable address as `host:port`, without an HTTPS prefix.
 
-If the install fails, the script removes its files and service. Until Done, the peer is provisional: connectivity is checked without ingesting inventory or delivering actor orders. On failure the server removes peers without orders, or retains them disabled with a revoked token if orders exist. To remove an install later, run the script with `--uninstall <name>` as an administrator. This removes the local install. Disable the peer on the Peers page if you no longer use it.
+If the install fails, the script removes its files and service. Until Done, the peer is provisional: connectivity is checked without ingesting inventory or delivering actor orders. On failure the server removes peers without orders, or retains them disabled with a revoked token if orders exist. To remove a peer later, follow [Remove a peer](#remove-a-peer).
+
+## Remove a peer
+
+1. Open **Peers**. In the row of the peer, click **Remove**.
+2. Optional: select **Also delete the devices that only this peer reported**. By default they stay as history.
+3. Enter your password and click **Remove**. Only the `admin` user can remove peers.
+4. If the peer was installed with **Add peer**, copy the command that the page shows and run it on the device (Linux: with sudo; Windows: PowerShell as Administrator). It runs the install script with `--uninstall <name>` and removes the service, files, directories and user that the install made, from its install journal. If the device has no install of that name, the script says so and changes nothing.
+
+On the server, removal:
+
+- revokes the token at once; the peer gets `401` on its next request;
+- ends the join tokens for its name, an open installation and the pull pairing;
+- frees the name, so you can add a peer with the same name again;
+- writes the event `peer.removed`.
+
+Actors: an actor with actions in effect (isolations or blocks that were not reverted, or reverts still open) is refused. Revert the actions on the **Actions** page first and wait until they are reverted. Or select **Keep its actions in effect and remove it anyway**; the actions then stay on the network until you undo them by hand. Queued orders of the actor are cancelled, and their proposals need a new approval. Because orders refer to the actor, its row stays as history, disabled and renamed to `<name> (removed #<id>)`; it is not listed on the Peers page.
+
+Devices that orders refer to are never deleted, also when you select the option.
+
+Queued orders whose finding came back in the meantime have a newer proposal; the old proposal then ends as `failed`. A removed actor gets no new orders, also when the planner chose it just before the removal.
+
+Limits:
+
+- A join token without a fixed name and with uses left can enroll a peer with the same name again. Revoke it under **Active join tokens** if you no longer need it.
+- A peer added again under the same name continues the devices of the old peer (agent identity is the name). Use another name for a different host.
+- The uninstall command selects the install on the device by name. Run it before you add a peer with the same name on that device again.
+- A report that the peer sent just before the removal can still be stored.
+
+API: `POST /api/peers/{id}/remove` with `{"name": "<current name>", "created": "<creation time from GET /api/peers>", "password": "...", "keep_actions": false, "forget_devices": false}`. Name and creation time guard against a peer ID that SQLite reused for a new peer.
 
 ## Procedure: enroll a scanner
 

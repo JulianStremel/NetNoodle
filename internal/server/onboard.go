@@ -134,12 +134,40 @@ func (s *Server) installPins() (string, error) {
 func shellQuote(s string) string      { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func powershellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 func installOneLiner(server, platform, spki, fp string) string {
+	return scriptOneLiner(server, platform, spki, fp, "")
+}
+
+// uninstallOneLiner runs the same pinned script with --uninstall <name>.
+// The name must match peerNameRE.
+func uninstallOneLiner(server, platform, spki, fp, name string) string {
+	return scriptOneLiner(server, platform, spki, fp, name)
+}
+
+func scriptOneLiner(server, platform, spki, fp, uninstall string) string {
+	extra := ""
 	if platform == "linux" {
-		return `curl -fsSLk --proto '=https' --pinnedpubkey ` + shellQuote("sha256//"+spki) + ` ` + shellQuote(server+"/install.sh") + ` | sudo NN_EXPECTED_SERVER=` + shellQuote(server) + ` NN_EXPECTED_SPKI=` + shellQuote(spki) + ` NN_EXPECTED_FINGERPRINT=` + shellQuote(fp) + ` /bin/sh -s --`
+		if uninstall != "" {
+			extra = " --uninstall " + shellQuote(uninstall)
+		}
+		return `curl -fsSLk --proto '=https' --pinnedpubkey ` + shellQuote("sha256//"+spki) + ` ` + shellQuote(server+"/install.sh") + ` | sudo NN_EXPECTED_SERVER=` + shellQuote(server) + ` NN_EXPECTED_SPKI=` + shellQuote(spki) + ` NN_EXPECTED_FINGERPRINT=` + shellQuote(fp) + ` /bin/sh -s --` + extra
+	}
+	if uninstall != "" {
+		// Quoted, so PowerShell passes them as arguments, not parameter names.
+		extra = " '--uninstall' " + powershellQuote(uninstall)
 	}
 	callback := `public static class NNBootstrapPin { public static string Expected; public static readonly System.Net.Security.RemoteCertificateValidationCallback Callback = Check; public static bool Check(object sender, System.Security.Cryptography.X509Certificates.X509Certificate cert, System.Security.Cryptography.X509Certificates.X509Chain chain, System.Net.Security.SslPolicyErrors errors) { if(cert==null) return false; using(var hash=System.Security.Cryptography.SHA256.Create()) { return System.String.Equals(System.BitConverter.ToString(hash.ComputeHash(cert.GetRawCertData())).Replace("-", ""), Expected, System.StringComparison.OrdinalIgnoreCase); } } }`
-	command := `$ErrorActionPreference='Stop'; if (-not (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Open PowerShell as Administrator first.' }; $old=[Net.ServicePointManager]::ServerCertificateValidationCallback; $protocol=[Net.ServicePointManager]::SecurityProtocol; try { Add-Type -TypeDefinition ` + powershellQuote(callback) + `; [NNBootstrapPin]::Expected=` + powershellQuote(fp) + `; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback=[NNBootstrapPin]::Callback; $script=(New-Object Net.WebClient).DownloadString(` + powershellQuote(server+"/install.ps1") + `); & ([scriptblock]::Create($script)) -ExpectedServer ` + powershellQuote(server) + ` -ExpectedSPKI ` + powershellQuote(spki) + ` -ExpectedFingerprint ` + powershellQuote(fp) + ` } finally { [Net.ServicePointManager]::ServerCertificateValidationCallback=$old; [Net.ServicePointManager]::SecurityProtocol=$protocol }`
+	command := `$ErrorActionPreference='Stop'; if (-not (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Open PowerShell as Administrator first.' }; $old=[Net.ServicePointManager]::ServerCertificateValidationCallback; $protocol=[Net.ServicePointManager]::SecurityProtocol; try { Add-Type -TypeDefinition ` + powershellQuote(callback) + `; [NNBootstrapPin]::Expected=` + powershellQuote(fp) + `; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback=[NNBootstrapPin]::Callback; $script=(New-Object Net.WebClient).DownloadString(` + powershellQuote(server+"/install.ps1") + `); & ([scriptblock]::Create($script)) -ExpectedServer ` + powershellQuote(server) + ` -ExpectedSPKI ` + powershellQuote(spki) + ` -ExpectedFingerprint ` + powershellQuote(fp) + extra + ` } finally { [Net.ServicePointManager]::ServerCertificateValidationCallback=$old; [Net.ServicePointManager]::SecurityProtocol=$protocol }`
 	return `& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command { ` + command + ` }`
+}
+
+// serverOrigin returns the HTTPS origin of the request for a command line.
+// The Host header is data, never shell syntax. Permit only an HTTPS origin.
+func serverOrigin(r *http.Request) (*url.URL, bool) {
+	u, err := url.Parse("https://" + r.Host)
+	if err != nil || u.Host == "" || u.Host != r.Host || u.User != nil || u.Path != "" || len(r.Host) > 255 || strings.ContainsAny(r.Host, "\r\n\x00") {
+		return nil, false
+	}
+	return u, true
 }
 func (s *Server) handleCreateOnboard(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -159,9 +187,8 @@ func (s *Server) handleCreateOnboard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "this name is reserved")
 		return
 	}
-	// The Host header is data, never shell syntax. Permit only an HTTPS origin.
-	u, err := url.Parse("https://" + r.Host)
-	if err != nil || u.Host == "" || u.Host != r.Host || u.User != nil || u.Path != "" || len(r.Host) > 255 || strings.ContainsAny(r.Host, "\r\n\x00") {
+	u, ok := serverOrigin(r)
+	if !ok {
 		writeErr(w, 400, "invalid server address")
 		return
 	}

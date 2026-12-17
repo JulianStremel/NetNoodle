@@ -146,7 +146,9 @@ main() {
     if [ -n "$uninstall" ]; then
         valid_name "$uninstall" || fail 'Invalid name'
         journal=$install_root/$uninstall.journal
-        if [ -e "$install_root" ] || [ -L "$install_root" ]; then check_install_root; rollback; fi
+        if [ -e "$install_root" ] || [ -L "$install_root" ]; then check_install_root; fi
+        if [ ! -f "$journal" ]; then printf 'No install named %s on this device. Nothing to remove.\n' "$uninstall"; return; fi
+        rollback
         return
     fi
     [ -n "${NN_EXPECTED_SERVER:-}" ] && [ -n "${NN_EXPECTED_SPKI:-}" ] && [ -n "${NN_EXPECTED_FINGERPRINT:-}" ] || fail 'Missing bootstrap trust values; use the pinned one-liner.'
