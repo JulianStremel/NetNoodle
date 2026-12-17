@@ -21,12 +21,12 @@ netnoodle finds the devices in your network, finds their vulnerabilities, shows 
 ```sh
 mkdir netnoodle && cd netnoodle
 curl -fsSLO https://raw.githubusercontent.com/JulianStremel/NetNoodle/main/compose.yaml
-export NN_SERVER_IMAGE=ghcr.io/julianstremel/netnoodle-server:stable   # see the note
+echo "NN_SERVER_IMAGE=ghcr.io/julianstremel/netnoodle-server:stable" > .env   # see the note
 docker compose pull server && docker compose up -d server
 docker compose logs server | grep -E 'password|fingerprint'   # first start: password of "admin", TLS fingerprint
 ```
 
-Note: until the first release is promoted to `stable`, set `NN_SERVER_IMAGE` to a release tag, for example `ghcr.io/julianstremel/netnoodle-server:v0.1.0-rc.3`. Images exist for amd64, arm64 and arm/v7. To build from source instead: `git clone https://github.com/JulianStremel/NetNoodle.git && cd NetNoodle && docker compose up -d --build server`.
+Note: until the first release is promoted to `stable`, write a release tag into `.env`, for example `NN_SERVER_IMAGE=ghcr.io/julianstremel/netnoodle-server:v0.1.0-rc.3`. Use the `.env` file, not `export`: `sudo` does not pass exported variables to `docker compose`. Docker in a Proxmox LXC container needs the container option `nesting=1`. Images exist for amd64, arm64 and arm/v7. To build from source instead: `git clone https://github.com/JulianStremel/NetNoodle.git && cd NetNoodle && docker compose up -d --build server`.
 
 Open `https://<host>:7443` and log in as `admin`. To look around without real data, use the demo data: [Getting started](docs/guide/getting-started.md#procedure-try-netnoodle-with-demo-data).
 
