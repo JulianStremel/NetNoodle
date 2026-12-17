@@ -40,7 +40,11 @@ The server keeps its data in the directory `data/`.
 The server reads the file `netnoodle.json` if it exists.
 Refer to [netnoodle.example.json](../../netnoodle.example.json) for an example.
 
-To set a new password for `admin`, run `bin/nn-server -reset-admin`.
+To change the password after you log in, click **Password** at the bottom of the sidebar.
+Enter the current password and the new password (at least 12 characters).
+The change logs out all other sessions of the user.
+
+If you forgot the password, stop the server and run `bin/nn-server -reset-admin`.
 
 ## Procedure: run with Docker
 
@@ -67,7 +71,7 @@ To configure the server, put `netnoodle.json` in the directory `config/`. The co
 File paths in `netnoodle.json`, for example `api_key_file`, must start with `/etc/netnoodle/`.
 The containers operate as user ID 65532. This user must be able to read the files in `config/`.
 
-To set a new password for `admin`, run `docker compose run --rm server -reset-admin`.
+If you forgot the password for `admin`, stop the server and run `docker compose run --rm server -reset-admin`.
 
 To start the scanner in a container, do these steps:
 
