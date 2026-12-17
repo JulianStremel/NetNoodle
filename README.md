@@ -26,7 +26,7 @@ docker compose pull server && docker compose up -d server
 docker compose logs server | grep -E 'password|fingerprint'   # first start: password of "admin", TLS fingerprint
 ```
 
-Note: until the first release is promoted to `stable`, set `NN_SERVER_IMAGE` to a release tag, for example `ghcr.io/julianstremel/netnoodle-server:v0.1.0-rc.3`. Images exist for amd64, arm64 and arm/v7. To build from source instead: `git clone https://github.com/JulianStremel/NetNoodle.git && cd NetNoodle && docker compose up -d --build server`.
+Note: until the first release is promoted to `stable`, set `NN_SERVER_IMAGE` to a release tag, for example `ghcr.io/julianstremel/netnoodle-server:v0.1.0`. Images exist for amd64, arm64 and arm/v7. To build from source instead: `git clone https://github.com/JulianStremel/NetNoodle.git && cd NetNoodle && docker compose up -d --build server`.
 
 Open `https://<host>:7443` and log in as `admin`. To look around without real data, use the demo data: [Getting started](docs/guide/getting-started.md#procedure-try-netnoodle-with-demo-data).
 
@@ -61,6 +61,6 @@ Open `https://<host>:7443` and log in as `admin`. To look around without real da
 
 ## Status
 
-Milestones M0 to M6 are done: discovery, agents, vulnerability matching, the Map page, decisions and actors. Also done: updates from the web interface (host updater), the Integrations page, and adding a peer with one command. Next: notifications that ask you for decisions (Home Assistant, then Telegram; [design](docs/design/operator-interaction.md)) and an advisor that uses a language model of your choice (M7). Refer to [docs/architecture.md](docs/architecture.md) and the design documents in [docs/design](docs/design). Releases are release candidates (`v0.1.0-rc.N`) until the first stable release.
+Milestones M0 to M6 are done: discovery, agents, vulnerability matching, the Map page, decisions and actors. Also done: updates from the web interface (host updater), the Integrations page, and adding a peer with one command. Next: notifications that ask you for decisions (Home Assistant, then Telegram; [design](docs/design/operator-interaction.md)) and an advisor that uses a language model of your choice (M7). Refer to [docs/architecture.md](docs/architecture.md) and the design documents in [docs/design](docs/design). `v0.1.0` is the first stable release; releases reach the `stable` channel 7 days after they are published.
 
 The connections to UniFi, Proxmox VE, Tailscale and Home Assistant are tested against test servers. Test them with your systems before you let an actor act (`dry_run: false`).
