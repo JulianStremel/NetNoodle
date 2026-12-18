@@ -12,7 +12,7 @@ function Read-SetupCode([string]$Value) {
     $fields = @{}
     $knownKeys = @('server','fingerprint','spki','session','secret','token','name','kind','version','expires')
     foreach ($line in $decoded.TrimEnd("`n").Split("`n")) {
-        $pair = $line.Split(@('='), 2)
+        $pair = $line.Split([char[]]'=', 2)
         if ($pair.Count -ne 2 -or $pair[1] -match '[\x00\r]') { throw 'Invalid setup line.' }
         if ($knownKeys -cnotcontains $pair[0]) { continue }
         if ($fields.ContainsKey($pair[0])) { throw 'Duplicate setup key.' }
@@ -122,7 +122,7 @@ function Remove-Install {
     $bad = $false
     foreach ($entry in $entries) {
         try {
-            $pair = $entry.Split(@('|'), 2)
+            $pair = $entry.Split([char[]]'|', 2)
             if ($pair.Count -ne 2) { throw 'Invalid journal.' }
             if ($pair[0] -eq 'task') {
                 if ($pair[1] -cnotmatch '^nn-[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') { throw 'Invalid task name.' }
@@ -368,7 +368,10 @@ try {
     Allow-Service $binaryHome 'ReadAndExecute'
     Allow-Service $statePath 'Modify'
     Record-Resource 'task' $taskName
-    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $taskSettings -User 'NT AUTHORITY\LOCAL SERVICE' -RunLevel Limited
+    # Use the well-known SID: account names are localized (for example
+    # "NT-AUTORITAET\LOKALER DIENST" on German Windows).
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount -RunLevel Limited
+    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $taskSettings -Principal $taskPrincipal
     Start-ScheduledTask -TaskName $taskName
     Report-Step 'service'
     $stage = 'communication'
@@ -390,7 +393,8 @@ try {
     Write-Host "Installed $($script:Setup.name)`nServer: $($script:Setup.server)`nTask: $taskName`nUninstall: powershell -File install.ps1 --uninstall $($script:Setup.name)"
 } catch {
     # Do not print request bodies, codes, credentials, or arbitrary peer errors.
-    Write-Warning "Install failed at: $stage. Rolling back."
+    # Line number and exception type only; they hold no secrets.
+    Write-Warning "Install failed at: $stage (line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.GetType().FullName)). Rolling back."
 } finally {
     if ($armed -and -not $success) {
         try { $null = Server-Request 'POST' "/v1/onboard/$($script:Setup.session)/step" @{name=$stage;ok=$false;message='installer failed; local rollback attempted'} }
