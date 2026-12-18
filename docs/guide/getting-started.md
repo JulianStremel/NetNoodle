@@ -6,7 +6,7 @@ Build netnoodle, start the server (directly or with Docker), and try it with dem
 
 ## Tools that you must have
 
-- Go 1.26 or later. Go downloads the correct toolchain automatically.
+- Go 1.27 or later. Go downloads the correct toolchain automatically.
 - Rust (stable) with `rustfmt` and `clippy`.
 - A POSIX shell. On Windows, use Git Bash.
 
@@ -40,7 +40,7 @@ The server keeps its data in the directory `data/`.
 The server reads the file `netnoodle.json` if it exists.
 Refer to [netnoodle.example.json](../../netnoodle.example.json) for an example.
 
-To set a new password for `admin`, run `bin/nn-server -reset-admin`.
+To set a new password for `admin`, stop the server, then run `bin/nn-server -reset-admin`. The command shows the new password. It cannot run while the server runs (the server locks the data directory).
 
 ## Procedure: run with Docker
 
@@ -67,7 +67,13 @@ To configure the server, put `netnoodle.json` in the directory `config/`. The co
 File paths in `netnoodle.json`, for example `api_key_file`, must start with `/etc/netnoodle/`.
 The containers operate as user ID 65532. This user must be able to read the files in `config/`.
 
-To set a new password for `admin`, run `docker compose run --rm server -reset-admin`.
+To set a new password for `admin`, stop the server first (it locks the data directory):
+
+```sh
+docker compose stop server && docker compose run --rm server -reset-admin; docker compose start server
+```
+
+The command shows the new password only in your terminal.
 
 To start the scanner in a container, do these steps:
 
