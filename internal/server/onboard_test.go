@@ -432,8 +432,13 @@ func TestManifestRejectsMissingAndOversizedHashes(t *testing.T) {
 func TestInstallOneLinerPinsAndQuotes(t *testing.T) {
 	spki, fp := strings.Repeat("A", 43)+"=", strings.Repeat("a", 64)
 	linux := installOneLiner("https://server:7443", "linux", spki, fp)
-	if !strings.Contains(linux, "--pinnedpubkey 'sha256//"+spki+"'") || !strings.Contains(linux, "sh -s --") || !strings.Contains(linux, "NN_EXPECTED_FINGERPRINT=") {
+	if !strings.Contains(linux, "NN_EXPECTED_SPKI='"+spki+"'") || !strings.Contains(linux, `--pinnedpubkey "sha256//$NN_EXPECTED_SPKI"`) || !strings.Contains(linux, "NN_EXPECTED_FINGERPRINT='"+fp+"'") || !strings.Contains(linux, "mktemp") {
 		t.Fatalf("Linux bootstrap is not pinned/private: %s", linux)
+	}
+	// The script must run with the terminal as stdin (hidden prompt), so it
+	// is not piped into sudo.
+	if strings.Contains(linux, "| sudo") || !strings.HasPrefix(linux, "sudo ") {
+		t.Fatalf("Linux bootstrap pipes into sudo: %s", linux)
 	}
 	windows := installOneLiner("https://server:7443", "windows", spki, fp)
 	for _, required := range []string{"ServerCertificateValidationCallback", "SHA256.Create()", "GetRawCertData()", fp, "finally"} {

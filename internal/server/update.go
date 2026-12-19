@@ -188,6 +188,12 @@ func (s *Server) updateStepUp(w http.ResponseWriter, r *http.Request, password s
 	if !adminUpdate(w, r) {
 		return false
 	}
+	return s.stepUp(w, r, password)
+}
+
+// stepUp checks the password of the logged-in user again before a
+// sensitive change. Failures count against the login limit of the client.
+func (s *Server) stepUp(w http.ResponseWriter, r *http.Request, password string) bool {
 	ip := clientIP(r)
 	if !s.limiter.reserve(ip, s.now()) {
 		writeErr(w, 429, "too many failed logins, wait a few minutes")

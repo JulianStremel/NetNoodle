@@ -197,7 +197,7 @@ async function render() {
   } finally { root.removeAttribute("aria-busy"); }
 }
 
-function showLogin() {
+export function showLogin() {
   window.dispatchEvent(new Event("nn:before-render"));
   authenticated = false;
   ++navRequest;

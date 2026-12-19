@@ -87,6 +87,10 @@ p { margin: 8px 0; }
 .user-name { overflow: hidden; text-overflow: ellipsis; }
 .user-initial { display: none; }
 #logout { min-height: 36px; white-space: nowrap; }
+#change-password { min-height: 36px; white-space: nowrap; }
+dialog.password-dialog { color: var(--fg); margin: auto; }
+.password-dialog::backdrop { background: rgb(0 0 0 / .6); }
+#password-error:empty, #password-done:empty { display: none; }
 .sidebar-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
 .sidebar-collapsed .sidebar { padding: 14px 9px; }
 .sidebar-collapsed .sidebar-brand { flex-direction: column; gap: 12px; padding: 4px 0 10px; }
@@ -106,6 +110,10 @@ p { margin: 8px 0; }
 .sidebar-collapsed .user-initial { display: flex; align-items: center; justify-content: center; background: var(--active); color: #aab6c4; font-weight: 600; border-radius: 50%; width: 32px; height: 32px; }
 .sidebar-collapsed #logout { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
 .sidebar-collapsed .logout-label { display: none; }
+.sidebar-collapsed .password-label { display: none; }
+.password-icon { display: none; }
+.sidebar-collapsed .password-icon { display: block; }
+.sidebar-collapsed #change-password { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
 .sidebar-collapsed #shell-error { overflow-wrap: anywhere; font-size: 10px; }
 #main { padding: 16px 20px; min-width: 0; }
 .main-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
