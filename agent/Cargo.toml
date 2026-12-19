@@ -18,6 +18,12 @@ hmac = "0.13"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Self-update: release signature (Ed25519), server statement (ECDSA via the
+# pinned certificate), archive extraction. All already in the tree except flate2.
+ring = "0.17"
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [profile.release]
 lto = true

@@ -7,6 +7,8 @@ pub mod collectors;
 pub mod config;
 pub mod pull;
 pub mod report;
+pub mod tray;
+pub mod update;
 
 /// Build identity shared by the CLI and push/pull reports.
 pub const VERSION: &str = match option_env!("NN_VERSION") {

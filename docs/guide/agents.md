@@ -163,6 +163,43 @@ The agent reports the Windows version and build, the installed programs, the lis
 
 The server finds vulnerabilities of Windows itself with the `msrc` plug-in (refer to [Vulnerability data](vulnerabilities.md#vulnerability-data)). It does not find vulnerabilities of other installed programs yet.
 
+## Update agents
+
+Agents run the release of the server: after a server update, the server offers its version to the agents. The one-command installer sets up the updater on each agent:
+
+- Linux: `nn-<name>-update.timer` starts `nn-<name>-update.service` (root, oneshot) every 15 minutes.
+- Windows: the scheduled task `nn-<name>-update` (SYSTEM) runs at startup and every 15 minutes.
+
+The agent service itself never gets write access to its binary. Pull-mode agents (`agent-pull`) make no outbound connections and get no updater; update them by running the installer again.
+
+**On the System page, section "Agent updates":**
+
+| Mode | Behaviour |
+|---|---|
+| `off` | No updates. |
+| `manual` (default) | An agent updates only when asked: **Update now** on the System page (administrator password), or on the device (tray icon, or `nn-agent self-update tick --manual` as root/administrator). |
+| `auto` | Agents marked **Canary** update first. The others follow when every canary has reported the new version. A rollback on any agent pauses the rollout until you click **Resume rollout**. |
+
+**What the updater checks before it replaces the binary:**
+
+1. The server's offer (agent name, version, file, SHA-256, expiry) is signed with the server key that the agent pinned at enrollment.
+2. `SHA256SUMS` of the release has a valid Ed25519 signature of the release key that is built into the running agent. A compromised server can therefore not distribute its own code.
+3. The archive matches both hashes, the version is newer, and the file is the one for this platform.
+
+Then the updater keeps the old binary as `nn-agent.prev`, restarts the agent and waits up to 10 minutes for the server to see a report from the new version. Without it, the updater puts the old binary back and reports `rolled-back`. An interrupted update is finished or rolled back by the next run. Undo an update by hand with `nn-agent self-update rollback --service nn-<name>[.service]` (root/administrator). The agents download the release files from the server, which caches them from GitHub; agents need no Internet access.
+
+**One-time setup (maintainer):** run `sh scripts/release-key.sh` on a trusted machine. Store the private key as the GitHub Actions secret `NN_RELEASE_SIGNING_KEY` and the printed public key as the variable `NN_RELEASE_PUBKEY`. Release builds then contain the public key and `SHA256SUMS.ed25519`. Agents built without the key refuse to update themselves (`nn-agent self-update status` shows `"release_key": false`).
+
+**Tray icon (Windows).** The installer also installs `nn-tray.exe` and starts it at each sign-in (`HKLM\...\Run`, value `netnoodle-tray-<name>`). The icon is green (agent runs), amber (update available) or grey (agent stopped). Its menu shows version and update status and has:
+
+- **Check for updates now**: runs the updater with `--manual` in a window (UAC prompt). The server offers the update even in mode `manual`, but not in mode `off`.
+- **Stop agent / Start agent** (UAC prompt): stops and disables the agent task, or enables and starts it. While the agent is stopped, the updater installs nothing.
+- **Open web interface**.
+
+The tray runs without rights. It reads only `%ProgramData%\netnoodle\status\<name>.json`, which the SYSTEM updater writes (version, update state, server URL; no secrets).
+
+**Existing installations** (installed before self-update existed) have no updater and no release key: run the one-command installer once more (it offers `repair`).
+
 ## Procedure: pull mode (agent in a DMZ)
 
 Use pull mode if the host of the agent must not connect to the server. Example: the server is in the internal zone and the agent is on a reverse proxy in the DMZ. The firewall permits connections from the internal zone to the DMZ only.

@@ -118,7 +118,7 @@ pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn http_agent(fingerprint: &str) -> Result<ureq::Agent, String> {
+pub(crate) fn http_agent(fingerprint: &str) -> Result<ureq::Agent, String> {
     let want = parse_fingerprint(fingerprint)?;
     let provider = crypto_provider();
     let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
@@ -139,7 +139,7 @@ fn http_agent(fingerprint: &str) -> Result<ureq::Agent, String> {
 const MAX_RESPONSE: u64 = 64 << 10;
 
 /// Reads a JSON answer of at most MAX_RESPONSE bytes.
-fn read_json<T: serde::de::DeserializeOwned>(resp: ureq::Response) -> Result<T, String> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(resp: ureq::Response) -> Result<T, String> {
     use std::io::Read;
     let mut buf = Vec::new();
     resp.into_reader()
@@ -152,7 +152,7 @@ fn read_json<T: serde::de::DeserializeOwned>(resp: ureq::Response) -> Result<T, 
     serde_json::from_slice(&buf).map_err(|e| e.to_string())
 }
 
-fn error_text(e: ureq::Error) -> String {
+pub(crate) fn error_text(e: ureq::Error) -> String {
     match e {
         ureq::Error::Status(code, resp) => {
             let msg = read_json::<serde_json::Value>(resp)
@@ -196,7 +196,7 @@ pub fn enroll(
 }
 
 /// The fingerprint pin protects only https connections.
-fn require_https(server: &str) -> Result<(), String> {
+pub(crate) fn require_https(server: &str) -> Result<(), String> {
     if server.to_ascii_lowercase().starts_with("https://") {
         Ok(())
     } else {

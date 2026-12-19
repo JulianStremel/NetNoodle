@@ -1,4 +1,4 @@
-import { api, el, fmtTime, registerView, refreshNav } from "./app.js";
+import { api, el, fmtTime, registerView, refreshNav, table } from "./app.js";
 
 registerView("system", "System", async (root) => {
   root.append(el("h1", {}, "System"));
@@ -64,6 +64,7 @@ registerView("system", "System", async (root) => {
   }
   if (!data.statuses.length) history.append(el("p", { class: "muted" }, "No updates yet."));
   root.append(history);
+  root.append(await agentUpdates());
   // Refresh progress in place while preserving a password being entered.
   const timer = setInterval(async () => {
     if (!root.isConnected) { clearInterval(timer); return; }
@@ -78,3 +79,49 @@ registerView("system", "System", async (root) => {
   }, 5000);
   window.addEventListener("nn:before-render", () => clearInterval(timer), { once: true });
 });
+
+// Agent self-update (lifecycle.md section 4): the server rolls its own release
+// out to agents. "manual": only on request; "auto": canary peers first.
+async function agentUpdates() {
+  const box = el("section", {}, el("h2", {}, "Agent updates"));
+  const data = await api("/api/agent-updates");
+  const error = el("p", { class: "error", role: "alert" });
+  const password = el("input", { type: "password", autocomplete: "current-password" });
+  const mode = el("select", {}, ["off", "manual", "auto"].map((m) => el("option", { value: m, selected: m === data.mode }, m)));
+  const reload = () => window.dispatchEvent(new Event("hashchange"));
+  const send = async (url, method, body) => {
+    error.textContent = "";
+    try { await api(url, { method, body: { ...body, password: password.value } }); password.value = ""; reload(); }
+    catch (e) { error.textContent = e.message; }
+  };
+  const card = el("div", { class: "card" },
+    el("p", {}, data.release ? `Agents follow the server release ${data.target}.` : "The server is not a release build; agents are not updated."),
+    el("p", { class: "muted small" }, "off: never. manual: only when asked (Update now here, or the tray icon / nn-agent self-update tick --manual on the device). auto: canary agents first, the others after every canary reported the new version. A rollback pauses the rollout."),
+    el("label", {}, "Mode ", mode), " ",
+    el("label", {}, "Administrator password (for auto, resume and Update now) ", password), " ",
+    el("button", { onclick: () => send("/api/agent-updates", "PUT", { mode: mode.value }) }, "Save mode"),
+    error);
+  if (data.paused) {
+    card.append(el("p", { class: "error", role: "status" }, `Rollout paused: ${data.paused}`),
+      el("button", { class: "secondary", onclick: () => send("/api/agent-updates", "PUT", { resume: true }) }, "Resume rollout"));
+  }
+  const peerURL = (p) => `/api/agent-updates/peers/${encodeURIComponent(p.id)}`;
+  const status = (p) => {
+    if (!p.status) return p.requested ? "requested" : "";
+    const s = p.status;
+    return `${s.state}${s.to ? ` ${s.to}` : ""} · ${fmtTime(s.at)}${s.reason ? `: ${s.reason}` : ""}`;
+  };
+  card.append(data.peers.length ? table([
+    { title: "Agent", key: "name" },
+    { title: "Version", render: (p) => el("span", { class: p.behind ? "error" : "" }, p.version || "unknown") },
+    { title: "Last seen", render: (p) => fmtTime(p.last_seen) },
+    { title: "Update", render: status },
+    { title: "Canary", render: (p) => el("input", { type: "checkbox", checked: p.canary, "aria-label": `Canary ${p.name}`,
+      onchange: (ev) => send(peerURL(p), "POST", { canary: ev.target.checked }) }) },
+    { title: "", render: (p) => p.requested
+      ? el("button", { class: "secondary", onclick: () => send(peerURL(p), "POST", { cancel: true }) }, "Cancel")
+      : el("button", { class: "secondary", disabled: !p.behind || p.disabled, onclick: () => send(peerURL(p), "POST", { update: true }) }, "Update now") },
+  ], data.peers) : el("p", { class: "muted" }, "No agents."));
+  box.append(card);
+  return box;
+}

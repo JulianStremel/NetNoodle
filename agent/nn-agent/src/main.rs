@@ -5,7 +5,7 @@
 use clap::{Parser, Subcommand};
 use nn_agent::collector::Collector;
 use nn_agent::config::{self, Config};
-use nn_agent::{client, collectors, pull, report};
+use nn_agent::{client, collectors, pull, report, update};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -79,6 +79,148 @@ enum Cmd {
     },
     /// Show the files, sockets and programs each enabled collector uses.
     Scope,
+    /// Install the agent release that the server offers (root or SYSTEM;
+    /// started by the installer's timer or scheduled task).
+    #[command(name = "self-update")]
+    SelfUpdate {
+        #[command(subcommand)]
+        cmd: UpdateCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpdateCmd {
+    /// Ask the server once; install, check the health, or roll back.
+    Tick {
+        /// Agent service to restart: systemd unit or Windows task (nn-NAME).
+        #[arg(long)]
+        service: Option<String>,
+        /// Someone on this device asked (tray, command line): the server
+        /// offers the update even if its rollout has not reached this peer.
+        #[arg(long)]
+        manual: bool,
+        /// Also write a status without secrets for the tray program here.
+        #[arg(long)]
+        status_file: Option<PathBuf>,
+    },
+    /// Print the updater state as JSON.
+    Status,
+    /// Put the previous binary (nn-agent.prev) back.
+    Rollback {
+        #[arg(long)]
+        service: Option<String>,
+    },
+}
+
+/// The updater's directories: the install directory (config) and the
+/// installed binary next to the running one.
+fn update_paths(config: &std::path::Path) -> Result<(PathBuf, PathBuf), String> {
+    let home = config
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .ok_or("--config must name the installed config file")?
+        .to_path_buf();
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let target = exe
+        .parent()
+        .ok_or("cannot find the binary directory")?
+        .join(update::binary_name());
+    Ok((home, target))
+}
+
+fn self_update(cli: &Cli, cfg: &Config, cmd: UpdateCmd) -> Result<(), String> {
+    let (home, target) = update_paths(&cli.config)?;
+    let work = home.join("update");
+    let status = |st: &update::State| {
+        let v = serde_json::json!({
+            "version": nn_agent::VERSION,
+            "platform": update::platform(),
+            "release_key": update::release_key().is_some(),
+            "state": st,
+        });
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    };
+    let creds_path = cli.creds.clone().unwrap_or_else(|| cfg.credentials());
+    let creds = client::load(&creds_path)?;
+    let pin = client::parse_fingerprint(&creds.fingerprint)?;
+    let remote = update::ServerRemote { creds: &creds };
+    let service = match &cmd {
+        UpdateCmd::Tick { service, .. } | UpdateCmd::Rollback { service } => service.clone(),
+        UpdateCmd::Status => None,
+    };
+    if service
+        .as_deref()
+        .is_some_and(|s| !update::valid_service(s))
+    {
+        return Err("--service must be nn-NAME or nn-NAME.service".into());
+    }
+    let host = update::SystemHost { service };
+    let u = update::Updater {
+        remote: &remote,
+        host: &host,
+        work,
+        target: target.clone(),
+        key: update::release_key().unwrap_or([0; 32]),
+        peer: creds.name.clone(),
+        pin,
+        current: nn_agent::VERSION.to_string(),
+    };
+    match cmd {
+        UpdateCmd::Status => {
+            status(&u.load());
+            Ok(())
+        }
+        UpdateCmd::Rollback { .. } => {
+            update::check_privileges(&[&home, target.parent().unwrap_or(&home)])?;
+            let _lock = u.lock()?;
+            let st = u.load();
+            match u.rollback(st, "rolled back by hand") {
+                Err(e) if e.starts_with("rolled back:") => {
+                    println!("{e}");
+                    Ok(())
+                }
+                other => other.map(|_| ()),
+            }
+        }
+        UpdateCmd::Tick {
+            manual,
+            status_file,
+            ..
+        } => {
+            let result = if update::release_key().is_none() {
+                Err(
+                    "self-update is disabled: this build has no release key (NN_RELEASE_PUBKEY)"
+                        .to_string(),
+                )
+            } else {
+                update::check_privileges(&[&home, target.parent().unwrap_or(&home)])
+                    .and_then(|_| u.tick(manual))
+            };
+            if let Some(path) = status_file {
+                let message = match &result {
+                    Ok(m) | Err(m) => m.as_str(),
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let public = nn_agent::tray::PublicStatus::new(
+                    &creds.name,
+                    &creds.server,
+                    nn_agent::VERSION,
+                    &u.load(),
+                    message,
+                    now,
+                );
+                let data = serde_json::to_vec_pretty(&public).map_err(|e| e.to_string())?;
+                if let Err(e) = client::write_private(&path, &data) {
+                    eprintln!("nn-agent: status file: {e}");
+                }
+            }
+            println!("{}", result?);
+            Ok(())
+        }
+    }
 }
 
 fn enabled(cfg: &Config) -> Result<Vec<Box<dyn Collector>>, String> {
@@ -127,9 +269,15 @@ fn send_once(
     Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), String> {
+fn run(mut cli: Cli) -> Result<(), String> {
     let cfg = Config::load(&cli.config)?;
     let creds_path = cli.creds.clone().unwrap_or_else(|| cfg.credentials());
+    if let Cmd::SelfUpdate { .. } = cli.cmd {
+        let Cmd::SelfUpdate { cmd } = std::mem::replace(&mut cli.cmd, Cmd::Scope) else {
+            unreachable!()
+        };
+        return self_update(&cli, &cfg, cmd);
+    }
     match cli.cmd {
         Cmd::Pair {
             code,
@@ -217,6 +365,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Cmd::SelfUpdate { .. } => unreachable!(),
     }
 }
 
