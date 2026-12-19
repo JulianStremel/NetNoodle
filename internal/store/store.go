@@ -169,12 +169,14 @@ type DeviceRow struct {
 	FirstSeen   time.Time          `json:"first_seen"`
 	LastSeen    time.Time          `json:"last_seen"`
 	Identifiers []proto.Identifier `json:"identifiers"`
-	Sources     []string           `json:"sources"`
-	Components  int                `json:"components"`
-	Services    int                `json:"services"`
-	Findings    int                `json:"findings"`  // open findings
-	MaxScore    float64            `json:"max_score"` // highest CVSS score of the open findings
-	KEV         int                `json:"kev"`       // open findings that are known exploited
+	// IPSeen is when each IP address identifier was last reported.
+	IPSeen     map[string]time.Time `json:"-"`
+	Sources    []string             `json:"sources"`
+	Components int                  `json:"components"`
+	Services   int                  `json:"services"`
+	Findings   int                  `json:"findings"`  // open findings
+	MaxScore   float64              `json:"max_score"` // highest CVSS score of the open findings
+	KEV        int                  `json:"kev"`       // open findings that are known exploited
 }
 
 // IDRow is an identifier with its provenance.
@@ -236,7 +238,33 @@ type Inventory interface {
 	RenameDevice(ctx context.Context, id int64, name string) error
 	// ListAllServices returns the services of all devices.
 	ListAllServices(ctx context.Context) ([]DeviceService, error)
+	// ListNetworks returns the networks and network rules of all sources.
+	ListNetworks(ctx context.Context) ([]NetworkRow, []NetworkRuleRow, error)
 	PurgeObservations(ctx context.Context, before time.Time) error
+}
+
+// NetworkRow is a network that a source reported.
+type NetworkRow struct {
+	Source   string    `json:"source"`
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	CIDRs    []string  `json:"cidrs"`
+	VLAN     int       `json:"vlan"`
+	Purpose  string    `json:"purpose"`
+	Zone     string    `json:"zone"`
+	Isolated bool      `json:"isolated"`
+	RouterID int64     `json:"router_id"`
+	LastSeen time.Time `json:"last_seen"`
+}
+
+// NetworkRuleRow tells whether network From of a source reaches To.
+type NetworkRuleRow struct {
+	Source  string `json:"source"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Action  string `json:"action"`
+	Partial bool   `json:"partial"`
+	Name    string `json:"name"`
 }
 
 // Finding is one vulnerability in one component of one device.

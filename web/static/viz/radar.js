@@ -8,7 +8,7 @@ import * as L from "./radar-layout.js";
 export const meta = {
   id: "radar",
   title: "Radar",
-  description: "Attack-surface radar: the closer to the center, the higher the risk. Sectors are networks. Click a blip for its blast radius; arrow keys step by risk.",
+  description: "Attack-surface radar: the closer to the center, the higher the risk. Sectors are networks (where a device is now). Click a blip for its blast radius; arrow keys step by risk.",
 };
 
 const TAU = Math.PI * 2;
@@ -170,7 +170,8 @@ export function mount(container, graph, kit) {
     const nets = st.graph.networks || [];
     const noIp = nodes.filter((n) => !(n.networks || []).length).length;
     const opts = [el("option", { value: "" }, `All networks (${nodes.length})`),
-      ...nets.map((x) => el("option", { value: x.id }, `${x.id} (${(x.devices || []).length})`))];
+      ...nets.map((x) => el("option", { value: x.id },
+        `${kit.networkLabel(st.graph, x.id)} (${(x.devices || []).length}${(x.echoes || []).length ? ` + ${x.echoes.length} before` : ""})`))];
     if (noIp) opts.push(el("option", { value: L.NONET }, `${L.NONET} (${noIp})`));
     netSel.replaceChildren(...opts);
     if (st.network && !opts.some((o) => o.value === st.network)) st.network = "";
@@ -619,6 +620,16 @@ export function mount(container, graph, kit) {
         }
       }
       ctx.globalAlpha = a;
+      if (b.echo) {
+        // Was in this network before: hollow.
+        shapePath(ctx, kindOf(n), x, y, Math.max(r, 3));
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = col;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
       if (r < 2.6) {
         ctx.fillStyle = col;
         ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
@@ -706,7 +717,7 @@ export function mount(container, graph, kit) {
       const y1 = up ? y - 14 : down ? y + 2 : y - 6;
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.fillStyle = st.network ? P.accent : P.fg;
-      haloText(s.id, x, y1);
+      haloText(kit.networkShort(st.graph, s.id), x, y1);
       ctx.font = "10px system-ui, sans-serif";
       ctx.fillStyle = P.muted;
       haloText(line2, x, y1 + 12);
@@ -811,7 +822,7 @@ export function mount(container, graph, kit) {
       el("span", { class: "rd-fact" }, n.kev ? `✛ ${n.kev} KEV` : "no KEV"),
       el("span", { class: "rd-fact" }, `${n.findings} findings`),
       n.exposed ? el("span", { class: "rd-fact" }, `◎ ${n.exposed} exposed`) : null);
-    const ids = el("div", { class: "rd-ids muted" }, [...(n.ips || []), ...(n.networks || []).map((x) => `net ${x}`)].join(" · ") || "no IP");
+    const ids = el("div", { class: "rd-ids muted" }, [...(n.ips || []), ...((n.memberships || []).length ? [kit.membershipText(st.graph, n)] : (n.networks || []).map((x) => `net ${x}`))].join(" · ") || "no IP");
     const open = el("button", { type: "button", class: "rd-open", onclick: () => kit.openDevice(n.id) }, "Open device →");
     const blastNote = n.related_risk > n.risk
       ? el("p", { class: "rd-note" }, `Blast radius reaches ${kit.riskLabel(n.related_risk)} ${fmt(n.related_risk)}.`) : null;
@@ -936,7 +947,8 @@ export function mount(container, graph, kit) {
       return el("span", { class: "rd-lg" }, s, label);
     };
     legendBody.replaceChildren(
-      el("div", { class: "rd-lg-row" }, "Closer to the center = higher risk. Sector = network."),
+      el("div", { class: "rd-lg-row" }, "Closer to the center = higher risk. Sector = the network a device is in now."),
+      el("div", { class: "rd-lg-row" }, "Pick a network: dashed outline = was in it before."),
       el("div", { class: "rd-lg-row" }, sw(9.5, "critical"), sw(8, "high"), sw(5, "medium"), sw(2, "low"), sw(0, "none")),
       el("div", { class: "rd-lg-row" }, L.KINDS.map((k) => el("span", { class: "rd-lg" }, `${kit.kindGlyph[k]} ${k}`))),
       el("div", { class: "rd-lg-row" }, el("span", { class: "rd-lg" }, "✛ KEV"), el("span", { class: "rd-lg" }, "◎ exposed vulns"),

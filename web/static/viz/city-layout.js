@@ -1,10 +1,13 @@
 // Pure layout of the City visualization (no DOM, testable in Node).
 //
 // World units: one cell = one building lot. The ground is the x/y plane,
-// z is up. Each network (/24) is a district plate; districts are placed
+// z is up. Each network is a district plate (a device stands in the one
+// network it is in now, see netroles.js); districts are placed
 // with a squarified treemap. Each top-level device and all of its
 // descendants (hypervisor host with guests) form a block of s x s cells;
 // blocks are packed into the district grid, riskiest first (back rows).
+
+import { homeNetwork, pastNetworks, networkShort } from "./netroles.js";
 
 export const PAD = 1.2; // margin inside a district plate (label strip)
 export const STREET = 0.9; // street between two district plates
@@ -177,8 +180,9 @@ export function layoutCity(graph) {
     }
     let net = OUTSKIRTS;
     for (const m of members) {
-      if (m.networks && m.networks.length) {
-        net = m.networks[0];
+      const home = homeNetwork(m);
+      if (home) {
+        net = home;
         break;
       }
     }
@@ -193,7 +197,8 @@ export function layoutCity(graph) {
   for (const b of blocks) {
     let d = dmap.get(b.net);
     if (!d) {
-      d = { key: b.net, label: b.net || "outskirts", outskirts: b.net === OUTSKIRTS, blocks: [], area: 0, maxS: 1, risk: 0, kev: 0, devices: 0 };
+      const name = b.net ? networkShort(graph, b.net) : "";
+      d = { key: b.net, label: b.net ? (name !== b.net ? `${name} · ${b.net}` : b.net) : "outskirts", outskirts: b.net === OUTSKIRTS, blocks: [], area: 0, maxS: 1, risk: 0, kev: 0, devices: 0, before: 0 };
       dmap.set(b.net, d);
     }
     d.blocks.push(b);
@@ -203,6 +208,9 @@ export function layoutCity(graph) {
     d.kev += b.kev;
     d.devices += b.members.length;
   }
+  // Devices that were in a network before stand elsewhere now; the
+  // district counts them.
+  for (const n of nodes) for (const k of pastNetworks(n)) if (dmap.has(k)) dmap.get(k).before++;
   const districts = [...dmap.values()];
   for (const d of districts) {
     if (netRisk.has(d.key)) d.risk = Math.max(d.risk, netRisk.get(d.key));

@@ -4,6 +4,8 @@
 // World coordinates: the radar is the unit disk. Angle 0 is north and
 // angles grow clockwise (like a radar screen): x = sin(a) * r, y = -cos(a) * r.
 
+import { currentNetworks, pastNetworks, homeNetwork } from "./netroles.js";
+
 export const KINDS = ["host", "vm", "container", "network-device", "unknown"];
 export const NONET = "no IP";
 const TAU = Math.PI * 2;
@@ -129,14 +131,26 @@ function clampAngle(a, a0, a1) {
 const norm = (a) => ((a % TAU) + TAU) % TAU;
 
 // layout places every device of the graph (or of one network) on the radar.
-// opts.network: show only the devices of this network (one full-circle sector).
+// opts.network: show only the devices of this network (one full-circle
+// sector); devices that were in it before get echo: true.
 // Returns { blips, byId, sectors, scale, count, gap }.
 export function layout(graph, opts = {}) {
   const net = opts.network || "";
   const all = graph.nodes || [];
   const byNode = new Map(all.map((n) => [n.id, n]));
+  // With a network: the devices in it now, and as echoes (hollow) the
+  // devices that were in it before.
+  const echo = new Set();
   const nodes = net
-    ? all.filter((n) => (net === NONET ? (n.networks || []).length === 0 : (n.networks || []).includes(net)))
+    ? all.filter((n) => {
+      if (net === NONET) return (n.networks || []).length === 0;
+      if (currentNetworks(n).includes(net)) return true;
+      if (pastNetworks(n).includes(net)) {
+        echo.add(n.id);
+        return true;
+      }
+      return false;
+    })
     : all;
   const inSet = new Set(nodes.map((n) => n.id));
   const count = nodes.length;
@@ -147,7 +161,7 @@ export function layout(graph, opts = {}) {
   const sectorKey = (n) => {
     if (net) return net;
     const r = byNode.get(rootOf(n));
-    return (r.networks && r.networks[0]) || NONET;
+    return homeNetwork(r) || NONET;
   };
   const sectorMap = new Map();
   for (const n of nodes) {
@@ -216,7 +230,7 @@ export function layout(graph, opts = {}) {
         blips.push({
           id: m.id, n: m, a, r, x: 0, y: 0,
           px: blipPx(m, scale), wr: blipPx(m, scale) / NOMINAL_R,
-          band: bi, sector: s.id, si: s.index, root: g.root, guest: m.id !== g.root,
+          band: bi, sector: s.id, si: s.index, root: g.root, guest: m.id !== g.root, echo: echo.has(m.id),
         });
       }
       ga += w;

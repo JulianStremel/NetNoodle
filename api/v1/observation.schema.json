@@ -11,7 +11,9 @@
     "source": { "type": "string", "minLength": 1, "maxLength": 128 },
     "observed_at": { "type": "string", "format": "date-time" },
     "complete": { "type": "boolean", "description": "True if each entity is reported in full (agent). Missing components were removed." },
-    "entities": { "type": "array", "maxItems": 100000, "items": { "$ref": "#/$defs/entity" } }
+    "entities": { "type": "array", "maxItems": 100000, "items": { "$ref": "#/$defs/entity" } },
+    "networks": { "type": "array", "maxItems": 256, "description": "Networks that the source knows. A nonempty list replaces all networks and rules of this source. Agents cannot send it.", "items": { "$ref": "#/$defs/network" } },
+    "network_rules": { "type": "array", "maxItems": 65536, "items": { "$ref": "#/$defs/network_rule" } }
   },
   "$defs": {
     "identifier": {
@@ -60,6 +62,33 @@
         "ips": { "type": "array", "items": { "type": "string" } },
         "kind": { "enum": ["vpn"], "description": "Set for a VPN or overlay interface; absent for a normal interface." },
         "vpn": { "enum": ["tailscale", "wireguard", "zerotier", "tun"], "description": "Kind of VPN when kind is vpn." }
+      }
+    },
+    "network": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "cidrs": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+        "vlan": { "type": "integer", "minimum": 0, "maximum": 4095 },
+        "purpose": { "enum": ["lan", "guest", "vpn", "remote", "wan"] },
+        "zone": { "type": "string", "maxLength": 128 },
+        "isolated": { "type": "boolean" },
+        "router": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "description": "Identifiers of the device that routes this network." }
+      }
+    },
+    "network_rule": {
+      "type": "object",
+      "required": ["from", "to", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string", "description": "Network id of the same observation." },
+        "to": { "type": "string" },
+        "action": { "enum": ["allow", "block"] },
+        "partial": { "type": "boolean", "description": "Other rules allow or block a part of the traffic." },
+        "name": { "type": "string", "maxLength": 255 }
       }
     },
     "entity": {

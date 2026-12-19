@@ -1,6 +1,8 @@
 // Package unifi is a read-only source for the UniFi Network Integration
 // API (API key in the X-API-KEY header). It reports UniFi network devices
-// and their firmware, and all clients the controller knows.
+// and their firmware, all clients the controller knows, and (Network 9.3
+// and later) the networks, VPN servers, site-to-site tunnels and which
+// network may reach which other one by the zone-based firewall.
 //
 // Settings:
 //
@@ -110,13 +112,14 @@ type site struct {
 }
 
 type device struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Model           string `json:"model"`
-	MACAddress      string `json:"macAddress"`
-	IPAddress       string `json:"ipAddress"`
-	State           string `json:"state"`
-	FirmwareVersion string `json:"firmwareVersion"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Model           string   `json:"model"`
+	MACAddress      string   `json:"macAddress"`
+	IPAddress       string   `json:"ipAddress"`
+	State           string   `json:"state"`
+	FirmwareVersion string   `json:"firmwareVersion"`
+	Features        []string `json:"features"`
 }
 
 type client struct {
@@ -207,7 +210,15 @@ func (u *Source) Poll(ctx context.Context, emit func(proto.Observation) error) e
 		if err != nil {
 			return err
 		}
-		obs := proto.Observation{ObservedAt: time.Now().UTC(), Entities: Entities(st.Name, devs, clients)}
+		gateway := ""
+		for _, d := range devs {
+			if isGateway(d) {
+				gateway = d.ID
+				break
+			}
+		}
+		nets, rules := u.siteNetworks(ctx, st.ID, gateway, clients)
+		obs := proto.Observation{ObservedAt: time.Now().UTC(), Entities: Entities(st.Name, devs, clients), Networks: nets, NetworkRules: rules}
 		if err := emit(obs); err != nil {
 			return err
 		}

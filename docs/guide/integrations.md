@@ -62,7 +62,13 @@ Credentials are stored in a separate column in the database. The data directory 
 
 5. Restart `nn-server`.
 
-The API key gives read access only. The source reads sites, network devices and clients.
+The API key gives read access only. The source reads sites, network devices and clients. With UniFi Network 9.3 or later, it also reads:
+
+- the networks with name, VLAN and address range,
+- the VPN servers and the site-to-site tunnels,
+- the firewall zones and the zone policies.
+
+From the zone policies, the source finds which network can open connections to which other network. A policy that applies only to some ports, addresses or times makes the result "partly". The **Routing** view on the Map page shows the result. The API does not tell which VPN server a VPN client uses. If there is exactly one VPN server, its network is the /24 of the VPN client addresses. UniFi reports a VPN client without a MAC address, so a laptop on the VPN can show as a second device next to the same laptop on the LAN.
 
 ## Procedure: import from Proxmox VE
 

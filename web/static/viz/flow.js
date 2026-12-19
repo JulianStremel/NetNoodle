@@ -116,7 +116,7 @@ export function mount(container, graph, kit) {
     if (device) {
       inspector.append(el("button", { type: "button", "data-flow-open": device.id }, "Open device →"));
       const host = model.index.get(device.parent);
-      inspector.append(el("p", { class: "flow-note" }, `Host: ${host?.name || ((device.children || []).length ? "This device is a hypervisor" : "No hypervisor")}. Networks: ${(device.networks || []).join(", ") || "Unassigned"}.`));
+      inspector.append(el("p", { class: "flow-note" }, `Host: ${host?.name || ((device.children || []).length ? "This device is a hypervisor" : "No hypervisor")}. Networks: ${kit.membershipText(data, device) || "Unassigned"}.`));
       for (const v of (device.top || []).slice(0, 5)) inspector.append(el("div", { class: "flow-chip", title: v.summary || "" }, `${v.kev ? "! " : ""}${v.id} · ${v.package}`));
     }
     if (selection.vulnId) {

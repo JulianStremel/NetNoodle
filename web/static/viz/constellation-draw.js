@@ -1,6 +1,6 @@
 // Constellation: canvas drawing. Uses only the 2D context it gets, so a
 // stub context can run it in Node. State comes from constellation.js.
-import { along } from "./constellation-layout.js";
+import { along, echoPoint } from "./constellation-layout.js";
 
 const TAU = Math.PI * 2;
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -280,6 +280,49 @@ export function draw(ctx, S) {
     ctx.stroke();
   }
   ctx.setLineDash([]);
+
+  // Echoes: a hollow star in each network the device was in before,
+  // joined to the device by a faint dotted line. Networks with echoes but
+  // no device now have no nebula; a dashed ring marks them.
+  {
+    const rings = new Set();
+    for (const n of nodes) for (const ci of n.echoes || []) if (!hulls[ci]) rings.add(ci);
+    ctx.setLineDash([3 * px, 5 * px]);
+    ctx.lineWidth = Math.max(0.8, 1 * px);
+    ctx.strokeStyle = rgba(pal.fgRGB, 0.25);
+    ctx.beginPath();
+    for (const ci of rings) {
+      const c = model.clusters[ci];
+      if (!Number.isFinite(c.x) || !vis(c.x, c.y, c.R)) continue;
+      ctx.moveTo(c.x + c.R, c.y);
+      ctx.arc(c.x, c.y, c.R, 0, TAU);
+    }
+    ctx.stroke();
+    ctx.setLineDash([1.5 * px, 4 * px]);
+    for (const n of nodes) {
+      if (!n.echoes || !n.echoes.length) continue;
+      const strong = n.i === S.sel || n.i === S.hover;
+      const faded = dim(n.i) && !strong;
+      for (const ci of n.echoes) {
+        const p = echoPoint(model, hulls, n, ci);
+        if (!vis(p.x, p.y, n.r + 4) && !vis(n.x, n.y, n.r + 4)) continue;
+        ctx.strokeStyle = rgba(pal.fgRGB, faded ? 0.04 : strong ? 0.6 : 0.14);
+        ctx.beginPath();
+        ctx.moveTo(n.x, n.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = rgba(pal.riskRGB[n.b], faded ? 0.12 : strong ? 0.95 : 0.55);
+        ctx.lineWidth = Math.max(1, 1.3 * px);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(2.5, n.r * 0.65), 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.setLineDash([]);
+  }
 
   // Visible devices.
   const visible = [];
@@ -605,8 +648,8 @@ export function draw(ctx, S) {
   ctx.textAlign = "center";
   const netFont = `700 12.5px ${FONT}`;
   for (const { c, x, y } of netLabels) {
-    const label = c.noaddr ? "no address" : c.id;
-    const sub = `${c.members.length} device${c.members.length === 1 ? "" : "s"}${c.risk ? " · max " + c.risk.toFixed(1) : ""}`;
+    const label = c.noaddr ? "no address" : c.name ? `${c.name} · ${c.id}` : c.id;
+    const sub = `${c.members.length} device${c.members.length === 1 ? "" : "s"}${c.before ? ` (+${c.before} before)` : ""}${c.risk ? " · max " + c.risk.toFixed(1) : ""}`;
     ctx.font = subFont;
     const ws = ctx.measureText(sub).width;
     ctx.font = netFont;
@@ -684,6 +727,16 @@ export function legendIcon(ctx, type, pal, dpr = 1) {
       ctx.setLineDash([]);
       ctx.fillStyle = pal.risk[2];
       ctx.beginPath(); ctx.arc(c, c, 3.5, 0, TAU); ctx.fill();
+      break;
+    case "echo":
+      ctx.strokeStyle = pal.fg;
+      ctx.setLineDash([1.5, 2.5]);
+      ctx.beginPath(); ctx.moveTo(6, 18); ctx.lineTo(17, 7); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = pal.risk[2];
+      ctx.beginPath(); ctx.arc(6, 18, 3.5, 0, TAU); ctx.fill();
+      ctx.strokeStyle = pal.risk[2];
+      ctx.beginPath(); ctx.arc(17, 7, 3, 0, TAU); ctx.stroke();
       break;
     case "size":
       ctx.fillStyle = pal.risk[0];

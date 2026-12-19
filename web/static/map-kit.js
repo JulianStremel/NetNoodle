@@ -81,3 +81,8 @@ export function fill(node, ...children) {
   node.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
+
+
+// Networks of a device and their roles (D-076); no DOM, so the layout
+// modules can import them too.
+export * from "./viz/netroles.js";

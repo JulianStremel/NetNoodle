@@ -108,6 +108,47 @@ type Observation struct {
 	// importers send partial views and leave it false.
 	Complete bool     `json:"complete,omitempty"`
 	Entities []Entity `json:"entities"`
+	// Networks are the address ranges that the source knows with their
+	// configuration (a controller such as UniFi). When the list is not
+	// empty, it replaces all networks and rules of this source.
+	Networks []Network `json:"networks,omitempty"`
+	// NetworkRules say which of these networks can reach which other one.
+	NetworkRules []NetworkRule `json:"network_rules,omitempty"`
+}
+
+// Network purposes.
+const (
+	PurposeLAN    = "lan"    // normal internal network
+	PurposeGuest  = "guest"  // guest or hotspot network
+	PurposeVPN    = "vpn"    // clients of a VPN server
+	PurposeRemote = "remote" // network behind a site-to-site tunnel
+	PurposeWAN    = "wan"    // the internet side of a gateway
+)
+
+// Network is an address range as a source knows it (a VLAN, the clients
+// of a VPN server, the internet side of a gateway).
+type Network struct {
+	ID       string   `json:"id"` // unique within the source
+	Name     string   `json:"name,omitempty"`
+	CIDRs    []string `json:"cidrs,omitempty"`
+	VLAN     int      `json:"vlan,omitempty"`
+	Purpose  string   `json:"purpose,omitempty"` // lan | guest | vpn | remote | wan
+	Zone     string   `json:"zone,omitempty"`    // firewall zone name
+	Isolated bool     `json:"isolated,omitempty"`
+	// Router names the device that routes this network (the gateway).
+	Router []Identifier `json:"router,omitempty"`
+}
+
+// NetworkRule tells whether new connections from network From (an ID of
+// the same observation) can reach network To.
+type NetworkRule struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Action string `json:"action"` // allow | block
+	// Partial is true when other rules allow or block a part of the
+	// traffic (some ports, addresses or applications).
+	Partial bool   `json:"partial,omitempty"`
+	Name    string `json:"name,omitempty"` // the rule that decides
 }
 
 // Capability is one action an actor can execute.
