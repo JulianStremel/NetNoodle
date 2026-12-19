@@ -17,7 +17,7 @@ netnoodle does these tasks:
 
 ## 2. Main rules
 
-- The server and the API programs use Go. The agent and the host actor use Rust.
+- The server, `nn-scan`, `nn-actor` (all backends, including `host`) and `nn-host-updater` use Go. The agent uses Rust (D-059).
 - Each part that you can replace or add has an interface and a registry. The configuration selects the parts by name.
 - The protocol between the parts is versioned JSON. The schemas are in `api/v1`.
 - The server has no code for one specific source or one specific actor. It uses only identifiers and capabilities.

@@ -1,6 +1,28 @@
 # Design: install, update, roll back, uninstall
 
-Status: proposal (D-065). User requests: easy deployment, updates of the whole stack, clean recovery when an update fails, and easy uninstall and cleanup.
+Status: partly implemented in v0.1.0 (design D-065, D-067, D-068, D-069; implementation D-070, D-071, D-072, D-074, D-075). User requests: easy deployment, updates of the whole stack, clean recovery when an update fails, and easy uninstall and cleanup.
+
+## 0. State in v0.1.0
+
+| Part | State | Where |
+|---|---|---|
+| Versions and protocol version, outdated peers in the web interface, too-old actors get no new orders | done (D-070) | `internal/version`, Peers page |
+| Server: backup before migrations, transactional migrations, downgrade guard, `nn-server backup`/`restore`/`export` | done (D-070) | `cmd/nn-server/lifecycle.go` |
+| Release channels `vX.Y.Z`, `vX.Y`, `latest`, `stable` (promotion with the same digest) | done (D-067, D-072); `edge` not built | `.github/workflows/release.yml`, `promote.yml` |
+| Release from a tag on main only, after full CI, behind environment `release`; Sigstore signatures of images and `SHA256SUMS` | done (D-074) | `release.yml` |
+| Server update from the web interface, Mode A (host updater, compose and binary mode) | done (D-071, D-072); not yet tested live with a signed release image | `cmd/nn-host-updater`, `internal/updater`, System page |
+| Server update, Mode B (updater sidecar) | not started | — |
+| Install with one command, journal and rollback, `--uninstall <name>` | done (onboarding, D-075) | `docs/design/onboarding.md`, `internal/installscripts` |
+| `nn-agent uninstall`, `nn-actor uninstall` (with revert of actor actions), `--purge`, `--dry-run` | not started (the installer journal covers files, units and users, but not the reverts of an actor) | — |
+| Decommission on the Peers page | not started (peers can be disabled and enabled) | — |
+| Agent and actor self-update (state machine, two signatures, canary rollout, actor drain) | not started | — |
+| Build targets (section 5a) | done | `release.yml` |
+
+Differences between the design below and v0.1.0:
+
+- The installer writes a **journal** (`/var/lib/nn-install/<name>.journal`, Windows under `%ProgramData%\netnoodle\install`), not an `install-manifest.json` per program. Uninstall is `install.sh --uninstall <name>` (section 1, principle 1).
+- Program files of agents, actors and scanners come from the GitHub release of exactly the server's version, checked against `SHA256SUMS` over GitHub TLS. They are not in the server image, and they do not have the second signature of the local server (section 4). This is an accepted limitation for now (D-075); Sigstore verification in the server comes later.
+- Agents and actors do not follow the server's channel yet. After a server update they keep their version (the Peers page marks them as outdated) until they are installed again (section 2a, "Agents and actors").
 
 ## 1. Principles
 
@@ -136,6 +158,9 @@ The Linux agent is built natively (aarch64 on the GitHub arm64 runner). armv7 (R
 Windows ARM64 of the Rust agent: the `ring` crate compiles C code and needs clang or the MSVC ARM64 build tools. The release CI builds it natively on a Windows ARM64 runner (or with clang on x86_64). The Go programs cross-compile without extra tools.
 
 ## 6. Order of work
+
+State: steps 1, 2 and 4 are done; step 5 is replaced by the install one-liner (onboarding) without the local signature; steps 3 and 6 are open (section 0).
+
 
 1. Versions everywhere; outdated peers in the web interface.
 2. Database backup before migrations, downgrade guard, `restore`, `export`.
