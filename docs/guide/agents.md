@@ -17,7 +17,9 @@ Linux needs systemd. Windows supports the agent and scanner. Actors start with `
 
 The server is fully trusted for installs: it supplies the privileged installer and the release manifest. Release integrity rests on GitHub TLS plus SHA256SUMS, without independent Sigstore verification. The command binds the setup code to the expected server origin and both TLS pins; a code from another server is refused. On Windows, the install directories must be owned by SYSTEM or Administrators; their system parent directories (`C:\`, `C:\Program Files`, `C:\ProgramData`) can also be owned by TrustedInstaller. If an install directory already exists with another owner (for example, a user made it), the script stops. Remove that directory, then run the command again. Do not change the owner of Windows system directories.
 
-For automation, provide `NN_SETUP_CODE` in a protected privileged environment and use `--yes`. `--code` is refused: a value on the command line can enter shell history, process listings and logs. Prefer the hidden interactive prompt; do not log setup codes or environment secrets. `--yes` refuses prompts for local settings/secrets and repair confirmation. Preserve the bootstrap values from the generated command. For pull agents, enter the server-reachable address as `host:port`, without an HTTPS prefix.
+For automation, provide `NN_SETUP_CODE` in a protected privileged environment and use `--yes`. `--code` is refused: a value on the command line can enter shell history, process listings and logs. Prefer the hidden interactive prompt; do not log setup codes or environment secrets. `--yes` refuses prompts for local settings/secrets and repair confirmation. Preserve the bootstrap values from the generated command.
+
+**Add peer** needs a connection from the device to the server. For a host that must not connect to the server (pull mode, for example in a DMZ), use **Pull agents** instead: refer to [Procedure: pull mode](#procedure-pull-mode-agent-in-a-dmz).
 
 If the install fails, the script removes its files and service. Until Done, the peer is provisional: connectivity is checked without ingesting inventory or delivering actor orders. On failure the server removes peers without orders, or retains them disabled with a revoked token if orders exist. To remove an install later, run the script with `--uninstall <name>` as an administrator. This removes the local install. Disable the peer on the Peers page if you no longer use it.
 
@@ -169,33 +171,42 @@ Use pull mode if the host of the agent must not connect to the server. Example: 
 
 In pull mode, the agent listens on one port. It accepts only the pull certificate of the server (mutual TLS). The server connects to the agent and gets the report. Refer to [docs/design/pull-mode.md](../design/pull-mode.md).
 
-1. Install the agent program as in [Procedure: install the agent](#procedure-install-the-agent), steps 1 to 3. Do not enroll the agent.
-2. In the web interface, open **Peers**. In **Pull agents**, write the name, the address that the server connects to (`host:port`, for example `10.1.2.3:7444`) and the interval. Click **Add pull agent**.
-3. The web interface shows a command. Run it on the host of the agent:
+The installation and the pairing never need a connection from the agent host to the server. You bring the installer and the pairing code to the host yourself (SSH, RDP, USB).
+
+1. In the web interface, open **Peers**. In **Pull agents**, write the name, the address that the server connects to (`host:port`, for example `10.1.2.3:7444`) and the interval. Click **Add pull agent**.
+2. The page shows the installation for Linux and Windows:
+   - a link to the installer (`install-pull.sh` or `install-pull.ps1`). Download it in the browser and copy it to the agent host.
+   - links to the release archives of `nn-agent` on GitHub, with their SHA-256. If the agent host has no internet access, download the archive for its platform and copy it to the host too.
+   - the command. It contains the one-time pairing code, the fingerprint of the server pull certificate, the listen address, the server address for the allow list and the SHA-256 checksums of the release.
+3. On the agent host, run the command in the folder of the copied files.
+
+   Linux (as root, needs systemd):
 
    ```sh
-   sudo -u nn-agent NN_PAIR_CODE=<code> nn-agent pair --server-fingerprint <fingerprint> --listen 10.1.2.3:7444
+   sudo NN_PAIR_CODE='<code>' sh install-pull.sh --version v0.1.0 --server-fingerprint '<fingerprint>' \
+       --listen '10.1.2.3:7444' --allow-from '192.168.1.10' --sha256 '<sha256>' ... \
+       --archive nn-agent_v0.1.0_linux_x86_64.tar.gz   # only without internet access
    ```
 
-   The code is valid for 24 hours and only one time. Give the code in the environment variable `NN_PAIR_CODE`, so that other users cannot see it in the process list.
-   Add `--allow-from <server address>` (an address or a CIDR network, repeat for more). Then the agent closes all other connections before TLS starts, and other hosts cannot keep the agent busy.
-4. Install and start the service:
+   Windows (PowerShell as Administrator):
 
-   ```sh
-   cp deploy/nn-agent-serve.service /etc/systemd/system/
-   systemctl daemon-reload
-   systemctl enable --now nn-agent-serve
+   ```powershell
+   $env:NN_PAIR_CODE='<code>'; powershell -NoProfile -ExecutionPolicy Bypass -File .\install-pull.ps1 -Version 'v0.1.0' `
+       -ServerFingerprint '<fingerprint>' -Listen '10.1.2.3:7444' -AllowFrom '192.168.1.10' -SHA256 '<sha256>,<sha256>' `
+       -Archive .\nn-agent_v0.1.0_windows_amd64.zip   # only without internet access
    ```
 
-   To permit connections only from the server, add `IPAddressDeny=any` and `IPAddressAllow=<server address>` to the unit.
-5. In the firewall, permit TCP from the server to the agent port.
-6. Wait one minute. The **Pull agents** table shows **paired**. Then the server pulls a report at each interval. Click **Pull now** to pull a report immediately.
+   The installer checks the SHA-256 of the archive, installs `nn-agent`, runs `nn-agent pair` and starts `nn-agent serve`:
+   - Linux: `/usr/local/bin/nn-agent`, user `nn-agent`, state `/var/lib/nn-agent/pull.json`, service `nn-agent-serve.service` with `IPAddressDeny=any` and `IPAddressAllow=<allow list>`.
+   - Windows: `C:\Program Files\netnoodle\nn-agent.exe`, state `C:\ProgramData\netnoodle\agent\pull.json` (SYSTEM, Administrators and LOCAL SERVICE only), scheduled task `nn-agent-serve` as LOCAL SERVICE, Windows firewall rule `netnoodle pull agent` for the agent port from the allow list.
 
-If you install the agent again (new key), click **New pairing code** and do step 3 again.
+   The code is valid for 24 hours and only one time. It is given in the environment variable `NN_PAIR_CODE` (or at the hidden prompt), so that other users cannot see it in the process list.
+   The allow list is the server address in your browser. If the agent sees another address (NAT), change `--allow-from` / `-AllowFrom` (an address or a CIDR network). The agent closes all other connections before TLS starts.
+4. In the network firewall, permit TCP from the server to the agent port.
+5. Wait one minute. The **Pull agents** table shows **paired**. Then the server pulls a report at each interval. Click **Pull now** to pull a report immediately.
 
-On Windows, do the same steps with `nn-agent.exe`. Do step 2 of [Procedure: install the agent on Windows](#procedure-install-the-agent-on-windows) first: it restricts the permissions of `C:\ProgramData
-etnoodlegent`. The state file `pull.json` in it contains the private key of the agent. Make a scheduled task that starts `nn-agent.exe serve` when the computer starts, and a firewall rule that permits the agent port only from the server address:
+If you install the agent again (new key, `--new-key` / `-NewKey`), click **New pairing code** and run the installer again with the new command. Running it again also updates `nn-agent` to the given version.
 
-```powershell
-New-NetFirewallRule -DisplayName "netnoodle agent" -Direction Inbound -Protocol TCP -LocalPort 7444 -RemoteAddress <server address> -Action Allow
-```
+To remove the agent: `sudo sh install-pull.sh --uninstall` or `.\install-pull.ps1 -Uninstall`. Then disable the pull agent on the Peers page.
+
+If `nn-agent` is installed already, the page also shows the plain pairing command (`NN_PAIR_CODE=<code> nn-agent pair --server-fingerprint <fingerprint> --listen <address>`). Run it as the service user, then restart `nn-agent serve`.

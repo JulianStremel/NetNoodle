@@ -6,6 +6,7 @@ Status: implemented (first version).
 
 1. Peers page, **Add peer**. Select the kind and enter a name:
    - `agent` (push mode), `agent-pull` (pull mode), `scan`, `actor-host`, `actor-unifi`, `actor-proxmox`.
+   - The web interface no longer offers `agent-pull`: onboarding needs a connection from the device to the server, which a pull agent usually does not have. Pull agents use the offline installer of the **Pull agents** section (docs/design/pull-mode.md, step 2). The API still accepts `agent-pull` for hosts that can reach the server.
    - Platform: Linux or Windows (Windows: `agent` and `scan` only in the first version).
 2. The server makes an **onboarding session** and shows:
    - the **one-liner** for the platform (copy button),

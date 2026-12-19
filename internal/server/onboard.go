@@ -325,10 +325,20 @@ func (s *Server) onboardEvent(ctx context.Context, state string, o store.Onboard
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if r.URL.Path == "/install.sh" {
+	switch r.URL.Path {
+	case "/install.sh":
 		_, _ = w.Write(installscripts.Shell)
-	} else {
+	case "/install.ps1":
 		_, _ = w.Write(installscripts.PowerShell)
+	case "/install-pull.sh", "/install-pull.ps1":
+		// The operator downloads these in the browser and copies them to a
+		// host that cannot reach the server.
+		w.Header().Set("Content-Disposition", `attachment; filename="`+strings.TrimPrefix(r.URL.Path, "/")+`"`)
+		if r.URL.Path == "/install-pull.sh" {
+			_, _ = w.Write(installscripts.PullShell)
+		} else {
+			_, _ = w.Write(installscripts.PullPowerShell)
+		}
 	}
 }
 
