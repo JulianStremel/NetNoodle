@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -252,6 +253,12 @@ func (s *Server) MatchDevice(ctx context.Context, id int64) error {
 		mctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		hits, err := m.Match(mctx, comps)
 		cancel()
+		if errors.Is(err, intel.ErrNotReady) {
+			// Not a failure: the matcher matches all devices again when
+			// its data is ready. Earlier findings stay unchanged.
+			s.log.Info("match deferred; data is still loading", "device", id, "matcher", m.Name())
+			continue
+		}
 		if err != nil {
 			errs = append(errs, m.Name()+": match failed; check URL and settings")
 			continue

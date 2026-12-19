@@ -139,7 +139,7 @@ type Matcher struct {
 }
 
 // ErrNotReady is returned by Match while the first download runs.
-var ErrNotReady = errors.New("msrc: security update data is still loading; devices are matched again when it is ready")
+var ErrNotReady = fmt.Errorf("msrc: security update data is still loading; devices are matched again when it is ready: %w", intel.ErrNotReady)
 
 // OnReady sets a function that is called after a background load succeeds.
 func (m *Matcher) OnReady(fn func()) {
