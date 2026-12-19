@@ -288,3 +288,41 @@ func TestCleanReason(t *testing.T) {
 		t.Fatal(len(got))
 	}
 }
+
+// Review fixes: a canary that already runs the target does not block the
+// rollout; repeated reports never undo healthy; Update now keeps a running
+// update.
+func TestAgentUpdateReviewFixes(t *testing.T) {
+	f := setupAgentUpdate(t)
+	ctx := context.Background()
+	pc1 := enrollPeer(t, f.c, f.anon, f.url, "agent", "pc1")
+	enrollPeer(t, f.c, f.anon, f.url, "agent", "fresh")
+	fresh := peerID(t, f.s, "fresh")
+	if e := f.s.st.SetPeerVersion(ctx, fresh, "v1.3.0"); e != nil {
+		t.Fatal(e)
+	}
+	doJSON(t, f.c, "POST", fmt.Sprintf("%s/api/agent-updates/peers/%d", f.url, fresh), "", `{"canary":true}`, nil)
+	doJSON(t, f.c, "PUT", f.url+"/api/agent-updates", "", `{"mode":"auto","password":"`+f.pw+`"}`, nil)
+	q := "platform=linux-x86_64&current=v1.2.0"
+	if a := f.check(t, pc1, q); a.Offer == nil {
+		t.Fatalf("canary on the target blocks: %+v", a)
+	}
+	status := func(state string) {
+		if code := doJSON(t, f.anon, "POST", f.url+"/v1/agent/update/status", pc1, `{"state":"`+state+`","from":"v1.2.0","to":"v1.3.0"}`, nil); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	status("swapped")
+	id := peerID(t, f.s, "pc1")
+	if code := doJSON(t, f.c, "POST", fmt.Sprintf("%s/api/agent-updates/peers/%d", f.url, id), "", `{"update":true,"password":"`+f.pw+`"}`, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if a := f.check(t, pc1, "platform=linux-x86_64&current=v1.3.0"); a.Status == nil || a.Status.State != "swapped" {
+		t.Fatalf("Update now dropped a running update: %+v", a.Status)
+	}
+	f.s.agentReported(ctx, store.Peer{ID: id, Name: "pc1"}, "v1.3.0")
+	status("swapped")
+	if a := f.check(t, pc1, "platform=linux-x86_64&current=v1.3.0"); a.Status == nil || a.Status.State != "healthy" {
+		t.Fatalf("repeated swapped undid healthy: %+v", a.Status)
+	}
+}

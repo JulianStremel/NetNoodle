@@ -296,6 +296,9 @@ fn extract_tar_gz(archive: &[u8], want: &str) -> Result<Vec<u8>, String> {
             .trim_end_matches('\0')
             .to_string();
         let size = octal(&h[124..136])?;
+        if size > tar.len() as u64 {
+            return Err("truncated tar archive".into());
+        }
         let kind = h[156];
         let start = pos + 512;
         let end = start
@@ -388,6 +391,20 @@ fn extract_zip(z: &[u8], want: &str) -> Result<Vec<u8>, String> {
     found.ok_or_else(|| format!("{want} is not in the archive"))
 }
 
+/// Why `prepare` stopped: a refused file is a failed update, a network
+/// error is retried on the next run.
+#[derive(Debug)]
+enum Fail {
+    Refused(String),
+    Transient(String),
+}
+
+impl From<String> for Fail {
+    fn from(e: String) -> Self {
+        Fail::Refused(e)
+    }
+}
+
 /// The updater's state on disk.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct State {
@@ -449,6 +466,49 @@ pub fn prev_path(target: &Path) -> PathBuf {
 }
 
 impl Updater<'_> {
+    /// One updater at a time per installation (timer, tray, rollback).
+    pub fn lock(&self) -> Result<std::fs::File, String> {
+        create_private_dir(&self.work)?;
+        let path = self.work.join("lock");
+        let busy = || "another updater run is in progress".to_string();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(&path)
+                .map_err(|_| busy())
+        }
+        #[cfg(not(windows))]
+        {
+            let f = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::fd::AsRawFd;
+                // SAFETY: valid descriptor owned by `f`; the lock ends with it.
+                if unsafe {
+                    nix::libc::flock(f.as_raw_fd(), nix::libc::LOCK_EX | nix::libc::LOCK_NB)
+                } != 0
+                {
+                    return Err(busy());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = busy;
+            Ok(f)
+        }
+    }
+
     fn state_path(&self) -> PathBuf {
         self.work.join("state.json")
     }
@@ -488,6 +548,7 @@ impl Updater<'_> {
     /// One run of the updater. Returns a one-line summary.
     pub fn tick(&self, manual: bool) -> Result<String, String> {
         create_private_dir(&self.work)?;
+        let _lock = self.lock()?;
         let mut st = self.load();
         if st.state == "swapping" {
             return self.rollback(st, "the swap was interrupted");
@@ -516,18 +577,37 @@ impl Updater<'_> {
             self.save(&st)?;
             return Ok(st.server_reason.clone());
         }
+        // A release that failed or rolled back here is not installed again
+        // automatically, even if the server's note about it got lost.
+        if !manual && st.to == offer.version && (st.state == "failed" || st.state == "rolled-back")
+        {
+            self.save(&st)?;
+            return Ok(format!(
+                "{} {} here before; use Check for updates or Update now to retry",
+                offer.version, st.state
+            ));
+        }
         st.from = self.current.clone();
         st.to = offer.version.clone();
         let (bin, tray) = match self.prepare(&offer) {
             Ok(b) => b,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(self.work.join("staging"));
+            // Network trouble (for example the server is still filling its
+            // cache) is not a failed update: try again on the next run.
+            Err(Fail::Transient(e)) => {
+                self.save(&st)?;
+                return Err(format!("download: {e} (will retry)"));
+            }
+            Err(Fail::Refused(e)) => {
                 self.set(&mut st, "failed", &e)?;
                 self.report(&st);
                 return Err(e);
             }
         };
         if let Err(e) = self.swap_in(&mut st, &bin) {
+            // Files may have moved: restore them instead of giving up.
+            if self.load().state == "swapping" {
+                return self.rollback(st, &format!("swap failed: {e}"));
+            }
             self.set(&mut st, "failed", &e)?;
             self.report(&st);
             return Err(e);
@@ -577,32 +657,37 @@ impl Updater<'_> {
 
     /// Downloads and checks everything; returns the new agent binary and,
     /// on Windows installs with a tray, the new tray program.
-    fn prepare(&self, o: &Offer) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+    fn prepare(&self, o: &Offer) -> Result<(Vec<u8>, Option<Vec<u8>>), Fail> {
+        verify_offer(o, &self.peer, &self.pin, &self.current, self.host.now())?;
         let _ = self
             .remote
             .report("downloading", &self.current, &o.version, "");
-        verify_offer(o, &self.peer, &self.pin, &self.current, self.host.now())?;
-        let sums = self.remote.file("SHA256SUMS", 1 << 20)?;
-        let sig = self.remote.file("SHA256SUMS.ed25519", 1024)?;
+        let fetch = |name: &str, limit: u64| self.remote.file(name, limit).map_err(Fail::Transient);
+        let sums = fetch("SHA256SUMS", 1 << 20)?;
+        let sig = fetch("SHA256SUMS.ed25519", 1024)?;
         let hashes = verify_sums(&sums, &sig, &self.key)?;
         if hashes.get(&o.asset) != Some(&o.sha256) {
-            return Err("the offered hash is not the signed release hash".into());
+            return Err("the offered hash is not the signed release hash"
+                .to_string()
+                .into());
         }
-        let archive = self.remote.file(&o.asset, ASSET_LIMIT)?;
+        let archive = fetch(&o.asset, ASSET_LIMIT)?;
         let got: String = Sha256::digest(&archive)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
         if got != o.sha256 {
-            return Err("SHA-256 of the download does not match".into());
+            return Err("SHA-256 of the download does not match".to_string().into());
         }
         let bin = extract(&o.asset, &archive, &binary_name())?;
         if bin.is_empty() {
-            return Err("empty binary in the archive".into());
+            return Err("empty binary in the archive".to_string().into());
         }
         if let Some(free) = free_space(self.target.parent().unwrap_or(Path::new("."))) {
             if free < 3 * bin.len() as u64 {
-                return Err("not enough free disk space (3 x the binary size)".into());
+                return Err("not enough free disk space (3 x the binary size)"
+                    .to_string()
+                    .into());
             }
         }
         let tray = if cfg!(windows) && self.target.with_file_name(TRAY).exists() {
@@ -653,8 +738,11 @@ impl Updater<'_> {
             self.set(st, "swapping", "")?;
             std::fs::rename(target, &prev).map_err(|e| err(target, e))?;
             if let Err(e) = std::fs::rename(&new, target) {
-                let _ = std::fs::rename(&prev, target);
-                return Err(err(target, e));
+                let mut msg = err(target, e);
+                if let Err(back) = std::fs::rename(&prev, target) {
+                    msg = format!("{msg}; restoring the old binary failed too: {back}");
+                }
+                return Err(msg);
             }
         }
         self.set(st, "swapped", "")
@@ -667,11 +755,15 @@ impl Updater<'_> {
         loop {
             match self.remote.check(&st.to, false) {
                 Ok(a) => {
-                    if let Some(s) = a.status {
-                        if s.state == "healthy" && s.to == st.to {
-                            self.set(&mut st, "healthy", "")?;
-                            return Ok(format!("updated {} -> {}", st.from, st.to));
-                        }
+                    let s = a.status.unwrap_or_default();
+                    if s.state == "healthy" && s.to == st.to {
+                        self.set(&mut st, "healthy", "")?;
+                        return Ok(format!("updated {} -> {}", st.from, st.to));
+                    }
+                    // The server marks healthy only after "swapped"; send it
+                    // again if it got lost.
+                    if s.state != "swapped" || s.to != st.to {
+                        self.report(&st);
                     }
                 }
                 Err(e) => eprintln!("nn-agent: health check: {e}"),
@@ -1338,9 +1430,10 @@ mod tests {
         assert_eq!(std::fs::read(prev_path(&u.target)).unwrap(), b"old agent");
         assert_eq!(u.load().state, "healthy");
         assert_eq!(f.host.restarts.get(), 1);
+        // "swapped" is sent again while the server does not show it.
         assert_eq!(
             *f.remote.reports.borrow(),
-            vec!["downloading v0.3.0", "swapped v0.3.0"]
+            vec!["downloading v0.3.0", "swapped v0.3.0", "swapped v0.3.0"]
         );
         let _ = std::fs::remove_dir_all(&f.dir);
     }
@@ -1430,6 +1523,54 @@ mod tests {
         assert_eq!(f2.binary(), b"old agent");
         let _ = std::fs::remove_dir_all(&f.dir);
         let _ = std::fs::remove_dir_all(&f2.dir);
+    }
+
+    #[test]
+    fn transient_errors_and_no_automatic_retry() {
+        // The server cannot deliver the archive yet: no failed state.
+        let f = fixture("transient", b"new agent");
+        let asset = asset_name("v0.3.0").unwrap();
+        let mut files = f.remote.files.clone();
+        files.remove(&asset);
+        let flaky = FakeRemote {
+            answer: RefCell::new(f.remote.answer.borrow().clone()),
+            files,
+            reports: RefCell::new(vec![]),
+            healthy_after: Cell::new(0),
+            checks: Cell::new(0),
+        };
+        let u = Updater {
+            remote: &flaky,
+            ..f.updater()
+        };
+        assert!(u.tick(false).unwrap_err().contains("will retry"));
+        assert_ne!(u.load().state, "failed");
+        assert!(!flaky
+            .reports
+            .borrow()
+            .iter()
+            .any(|r| r.starts_with("failed")));
+        // After a rollback the same release is not installed again
+        // automatically, only on request.
+        f.remote.healthy_after.set(i32::MAX);
+        let u = f.updater();
+        assert!(u.tick(false).is_err());
+        assert_eq!(u.load().state, "rolled-back");
+        let out = u.tick(false).unwrap();
+        assert!(out.contains("rolled-back here before"), "{out}");
+        assert_eq!(f.binary(), b"old agent");
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+
+    #[test]
+    fn one_run_at_a_time() {
+        let f = fixture("lock", b"new agent");
+        let u = f.updater();
+        let held = u.lock().unwrap();
+        assert!(u.tick(false).unwrap_err().contains("in progress"));
+        drop(held);
+        assert!(u.tick(false).is_ok());
+        let _ = std::fs::remove_dir_all(&f.dir);
     }
 
     #[test]

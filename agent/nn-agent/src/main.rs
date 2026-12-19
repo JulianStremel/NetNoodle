@@ -172,6 +172,7 @@ fn self_update(cli: &Cli, cfg: &Config, cmd: UpdateCmd) -> Result<(), String> {
         }
         UpdateCmd::Rollback { .. } => {
             update::check_privileges(&[&home, target.parent().unwrap_or(&home)])?;
+            let _lock = u.lock()?;
             let st = u.load();
             match u.rollback(st, "rolled back by hand") {
                 Err(e) if e.starts_with("rolled back:") => {

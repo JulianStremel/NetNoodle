@@ -170,7 +170,7 @@ Agents run the release of the server: after a server update, the server offers i
 - Linux: `nn-<name>-update.timer` starts `nn-<name>-update.service` (root, oneshot) every 15 minutes.
 - Windows: the scheduled task `nn-<name>-update` (SYSTEM) runs at startup and every 15 minutes.
 
-The agent service itself never gets write access to its binary.
+The agent service itself never gets write access to its binary. Pull-mode agents (`agent-pull`) make no outbound connections and get no updater; update them by running the installer again.
 
 **On the System page, section "Agent updates":**
 

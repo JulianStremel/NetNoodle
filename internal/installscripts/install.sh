@@ -311,7 +311,9 @@ main() {
     record unit "$unit"
     systemctl daemon-reload; systemctl enable --now "$unit"
     systemctl is-active --quiet "$unit"
-    case $kind in agent*)
+    # Pull-mode agents make no outbound connections; update them with the
+    # installer (repair).
+    case $kind in agent)
         # Self-update (lifecycle.md section 4): a root oneshot started by a
         # timer. The agent service itself cannot write its binary.
         upd=nn-$name-update

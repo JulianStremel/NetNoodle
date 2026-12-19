@@ -80,9 +80,9 @@ type agentUpdateState struct {
 }
 
 type agentReleaseCache struct {
+	// One download at a time; other requests wait for it and then use the
+	// cached file (a cold cache must not look like a failed update).
 	mu sync.Mutex
-	// One download at a time; agents retry on their next tick.
-	busy bool
 }
 
 func (s *Server) loadAgentUpdate(ctx context.Context) (agentUpdateState, error) {
@@ -202,7 +202,9 @@ func (s *Server) mayOffer(ctx context.Context, st agentUpdateState, p store.Peer
 		if !slices.Contains(st.Canary, c.ID) || c.Disabled || c.Role != store.RoleAgent {
 			continue
 		}
-		if e := st.Peers[strconv.FormatInt(c.ID, 10)]; e.To != target || e.State != "healthy" {
+		// A canary that already runs the target (for example installed
+		// fresh) counts like one that updated and reported.
+		if e := st.Peers[strconv.FormatInt(c.ID, 10)]; c.Version != target && (e.To != target || e.State != "healthy") {
 			return false, "waiting for the canary peers"
 		}
 	}
@@ -338,19 +340,18 @@ func (s *Server) cachedReleaseFile(ctx context.Context, tag, name string) (strin
 		}
 	}
 	s.agentFiles.mu.Lock()
-	if s.agentFiles.busy {
-		s.agentFiles.mu.Unlock()
-		return "", fmt.Errorf("download in progress")
+	defer s.agentFiles.mu.Unlock()
+	if fi, e := os.Lstat(path); e == nil && fi.Mode().IsRegular() {
+		return path, nil
 	}
-	s.agentFiles.busy = true
-	s.agentFiles.mu.Unlock()
-	defer func() { s.agentFiles.mu.Lock(); s.agentFiles.busy = false; s.agentFiles.mu.Unlock() }()
 	if e = os.MkdirAll(dir, 0o700); e != nil {
 		return "", e
 	}
 	s.onboard.mu.Lock()
-	client := s.onboard.client
+	client := *s.onboard.client
 	s.onboard.mu.Unlock()
+	// The onboarding client allows 20 seconds; an archive can take longer.
+	client.Timeout = 5 * time.Minute
 	req, e := http.NewRequestWithContext(ctx, "GET", base+name, nil)
 	if e != nil {
 		return "", e
@@ -418,7 +419,14 @@ func (s *Server) handleAgentUpdateStatus(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 503, "try again")
 		return
 	}
-	st.Peers[strconv.FormatInt(p.ID, 10)] = agentPeerUpdate{State: req.State, From: req.From, To: req.To, Reason: req.Reason, At: s.now().UTC()}
+	key := strconv.FormatInt(p.ID, 10)
+	if old, ok := st.Peers[key]; ok && old.To == req.To && (req.State == "swapped" || req.State == "downloading") && (old.State == "healthy" || old.State == req.State) {
+		// A repeated report (the updater re-sends "swapped" while it
+		// waits) changes nothing, and never undoes "healthy".
+		writeJSON(w, 200, map[string]string{})
+		return
+	}
+	st.Peers[key] = agentPeerUpdate{State: req.State, From: req.From, To: req.To, Reason: req.Reason, At: s.now().UTC()}
 	if req.State == "rolled-back" || req.State == "failed" {
 		st.Requested = slices.DeleteFunc(st.Requested, func(id int64) bool { return id == p.ID })
 	}
@@ -614,7 +622,10 @@ func (s *Server) handleAgentPeerUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Update {
 		st.Requested = append(without(st.Requested), id)
-		delete(st.Peers, strconv.FormatInt(id, 10))
+		// Forget a failed attempt; never an update that is in progress.
+		if e := st.Peers[strconv.FormatInt(id, 10)]; e.State == "failed" || e.State == "rolled-back" {
+			delete(st.Peers, strconv.FormatInt(id, 10))
+		}
 	}
 	if req.Cancel {
 		st.Requested = without(st.Requested)

@@ -189,6 +189,7 @@ func (s *Server) acceptObservation(ctx context.Context, p store.Peer, raw []byte
 	} else {
 		inventory.StripAgentIDs(obs.Entities)
 	}
+	reported := ""
 	if p.Role == store.RoleAgent && len(obs.Entities) > 0 {
 		if v := obs.Entities[0].Attributes["agent.version"]; v != "" {
 			if len(v) > 128 {
@@ -197,7 +198,7 @@ func (s *Server) acceptObservation(ctx context.Context, p store.Peer, raw []byte
 			if err := s.st.SetPeerVersion(ctx, p.ID, v); err != nil {
 				return inventory.Result{}, http.StatusInternalServerError, errIngest
 			}
-			s.agentReported(ctx, p, v)
+			reported = v
 		}
 	}
 	if p.Provisional {
@@ -210,6 +211,10 @@ func (s *Server) acceptObservation(ctx context.Context, p store.Peer, raw []byte
 	if err != nil {
 		s.log.Error("ingest", "peer", p.Name, "err", err)
 		return res, http.StatusInternalServerError, errIngest
+	}
+	// A self-updated agent counts as healthy only after a complete report.
+	if reported != "" {
+		s.agentReported(ctx, p, reported)
 	}
 	if err := s.st.ConnectOnboard(ctx, p.ID, s.now()); err != nil {
 		return res, http.StatusServiceUnavailable, errIngest
