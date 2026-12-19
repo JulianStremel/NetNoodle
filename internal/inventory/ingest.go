@@ -59,6 +59,8 @@ type Tx interface {
 	// SeenBy records that a source saw a device.
 	SeenBy(deviceID int64, source string, at time.Time) error
 	SaveObservation(source string, at time.Time, payload []byte) error
+	// PutNetworks replaces the networks and network rules of a source.
+	PutNetworks(source string, nets []NetworkRecord, rules []proto.NetworkRule, at time.Time) error
 }
 
 // Store runs fn in one transaction. If fn returns an error, nothing is kept.
@@ -122,6 +124,10 @@ func IngestAs(ctx context.Context, st Store, obs proto.Observation, raw []byte, 
 			if _, err := r.apply(e, 0); err != nil {
 				return err
 			}
+		}
+		// Agents report their own device only (PrepareAgent drops networks).
+		if agent == "" && len(obs.Networks) > 0 {
+			return putNetworks(tx, &obs)
 		}
 		return nil
 	})
@@ -404,4 +410,28 @@ func (r *resolver) parentFromIDs(ids []proto.Identifier) (int64, error) {
 		}
 	}
 	return dev, nil
+}
+
+// putNetworks stores the networks of a source. The router of a network is
+// the device that holds the first known of its identifiers; the entities
+// of the same observation are applied before, so a gateway reported in it
+// is found.
+func putNetworks(tx Tx, obs *proto.Observation) error {
+	NormalizeNetworks(obs)
+	recs := make([]NetworkRecord, 0, len(obs.Networks))
+	for _, n := range obs.Networks {
+		rec := NetworkRecord{Network: n}
+		for _, id := range n.Router {
+			dev, ok, err := tx.Lookup(id.Kind, id.Value)
+			if err != nil {
+				return err
+			}
+			if ok {
+				rec.RouterID = dev
+				break
+			}
+		}
+		recs = append(recs, rec)
+	}
+	return tx.PutNetworks(obs.Source, recs, obs.NetworkRules, obs.ObservedAt)
 }

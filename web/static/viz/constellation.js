@@ -9,7 +9,7 @@ import { draw, palette, sprites, dust, legendIcon } from "./constellation-draw.j
 export const meta = {
   id: "constellation",
   title: "Constellation",
-  description: "Networks are nebulae, devices are stars: size = components, color = risk, ring = KEV, spikes = exposed services. Click a star to see its blast radius.",
+  description: "Networks are nebulae, devices are stars: size = components, color = risk, ring = KEV, spikes = exposed services, hollow = was in this network before. Click a star to see its blast radius.",
 };
 
 const LEGEND_KEY = "nn.map.cst.legend";
@@ -95,7 +95,8 @@ export function mount(container, graph, kit) {
       item("rays", "Spikes: exposed services (long = vulnerable)"),
       item("filament", "Filament: host to guest"),
       item("nebula", "Nebula: network, tint = worst risk"),
-      item("bridge", "Dashed: device in several networks"),
+      item("bridge", "Dashed: device in several networks now, or a router"),
+      item("echo", "Hollow: network the device was in before"),
       el("div", { class: "cst-hint muted" }, "Wheel: zoom · drag: pan · drag a star: pin · click: blast radius · double-click: open · Esc: clear"),
     );
   }
@@ -111,7 +112,9 @@ export function mount(container, graph, kit) {
   }
 
   // Data.
+  let curGraph = graph;
   function load(g, keep) {
+    curGraph = g;
     const selId = keep && sel >= 0 ? model.nodes[sel].id : null;
     const hadIds = keep ? new Set(model.nodes.map((n) => n.id)) : null;
     model = L.buildModel(g, keep ? model : null);
@@ -365,7 +368,7 @@ export function mount(container, graph, kit) {
       el("div", { class: "cst-p-risk" }, badge, n.kev ? el("span", { class: "tag kev" }, `KEV ${n.kev}`) : null,
         el("span", { class: "muted small" }, `${plural(+g.findings || 0, "finding")} · ${plural(+g.components || 0, "component")}`)),
       el("div", { class: "cst-p-facts muted small" }, `${KIND_NAME[n.kind]} · ${(g.ips || []).join(", ") || "no IP"}`,
-        g.networks?.length ? ` · ${g.networks.join(", ")}` : ""),
+        (g.networks?.length || g.memberships?.length) ? ` · ${kit.membershipText(curGraph, g)}` : ""),
       el("div", { class: "cst-p-actions" },
         el("button", { class: "cst-btn cst-primary", type: "button", onclick: () => kit.openDevice(n.id) }, "Open device"),
         el("button", { class: "cst-btn", type: "button", onclick: () => flyToNode(sel) }, "Center"),

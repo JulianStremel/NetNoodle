@@ -188,6 +188,64 @@ func network() []host {
 	return hs
 }
 
+// roaming returns a laptop and a phone that change networks.
+func roaming(past bool) []proto.Entity {
+	dev := func(name, kind, m, ip string) proto.Entity {
+		return proto.Entity{Kind: proto.EntityKind(kind), Name: name,
+			Identifiers: []proto.Identifier{{Kind: "mac", Value: m, Strength: proto.Strong}},
+			Interfaces:  []proto.Interface{{MAC: m, IPs: []string{ip}}}}
+	}
+	if past {
+		return []proto.Entity{dev("laptop-anna", "host", "bc:24:12:00:00:01", "10.0.99.5"), dev("phone-ben-2", "unknown", "bc:24:12:00:00:02", "10.0.20.230")}
+	}
+	return []proto.Entity{dev("laptop-anna", "host", "bc:24:12:00:00:01", "10.0.20.150"), dev("phone-ben-2", "unknown", "bc:24:12:00:00:02", "10.0.99.6")}
+}
+
+// gateway is the router of all demo networks.
+func gateway() proto.Entity {
+	m := "bc:24:12:00:00:fe"
+	return proto.Entity{Kind: proto.KindNetworkDevice, Name: "gateway",
+		Identifiers: []proto.Identifier{{Kind: "demo.router", Value: "gw-1", Strength: proto.Strong}, {Kind: "mac", Value: m, Strength: proto.Strong}},
+		Attributes:  map[string]string{"vendor": "Demo", "model": "Router"},
+		Interfaces:  []proto.Interface{{MAC: m, IPs: []string{"10.0.10.1", "10.0.20.1", "192.168.50.1", "172.16.0.254"}}}}
+}
+
+// siteNetworks are the networks of the demo site as a controller would
+// report them, with firewall rules.
+func siteNetworks() ([]proto.Network, []proto.NetworkRule) {
+	gw := []proto.Identifier{{Kind: "demo.router", Value: "gw-1", Strength: proto.Strong}}
+	nets := []proto.Network{
+		{ID: "servers", Name: "Servers", CIDRs: []string{"10.0.10.0/24"}, VLAN: 10, Purpose: proto.PurposeLAN, Zone: "Internal", Router: gw},
+		{ID: "clients", Name: "Clients", CIDRs: []string{"10.0.20.0/24"}, VLAN: 20, Purpose: proto.PurposeLAN, Zone: "Internal", Router: gw},
+		{ID: "iot", Name: "IoT", CIDRs: []string{"192.168.50.0/24"}, VLAN: 50, Purpose: proto.PurposeLAN, Zone: "IoT", Router: gw},
+		{ID: "dmz", Name: "DMZ", CIDRs: []string{"172.16.0.0/24"}, VLAN: 99, Purpose: proto.PurposeLAN, Zone: "DMZ", Router: gw},
+		{ID: "vpn", Name: "WireGuard", CIDRs: []string{"10.0.99.0/24"}, Purpose: proto.PurposeVPN, Zone: "VPN", Router: gw},
+		{ID: "wan", Name: "Internet", Purpose: proto.PurposeWAN, Zone: "External", Router: gw},
+	}
+	r := func(from, to, action, name string, partial bool) proto.NetworkRule {
+		return proto.NetworkRule{From: from, To: to, Action: action, Name: name, Partial: partial}
+	}
+	rules := []proto.NetworkRule{
+		r("clients", "servers", "allow", "Internal", false),
+		r("servers", "clients", "allow", "Internal", false),
+		r("clients", "iot", "allow", "Clients to IoT", false),
+		r("iot", "clients", "block", "IoT isolation", false),
+		r("iot", "servers", "block", "IoT isolation", true),
+		r("dmz", "servers", "block", "DMZ default", true),
+		r("servers", "dmz", "allow", "Servers to DMZ", false),
+		r("clients", "dmz", "allow", "Clients to DMZ", false),
+		r("vpn", "servers", "allow", "VPN admin", false),
+		r("vpn", "clients", "block", "VPN default", false),
+		r("vpn", "iot", "block", "VPN default", true),
+		r("servers", "wan", "allow", "Internet", false),
+		r("clients", "wan", "allow", "Internet", false),
+		r("iot", "wan", "allow", "Internet", true),
+		r("dmz", "wan", "allow", "Internet", false),
+		r("vpn", "wan", "block", "No exit through VPN", false),
+	}
+	return nets, rules
+}
+
 func entity(h host) proto.Entity {
 	m := mac()
 	e := proto.Entity{
@@ -266,7 +324,23 @@ func run() error {
 	for _, h := range hs {
 		es = append(es, entity(h))
 	}
-	obs := proto.Observation{Version: proto.Version, Source: "demo", ObservedAt: now, Entities: es}
+	for i := range es {
+		// The NAS has a second interface in the server network.
+		if es[i].Name == "nas" {
+			es[i].Interfaces = append(es[i].Interfaces, proto.Interface{Name: "eth1", IPs: []string{"10.0.10.40"}})
+		}
+	}
+	// Two days ago the laptop was on the VPN and the phone on the client
+	// network; now it is the other way round (D-076: echoes).
+	before := now.Add(-48 * time.Hour)
+	old := proto.Observation{Version: proto.Version, Source: "demo", ObservedAt: before, Entities: roaming(true)}
+	if _, err := inventory.Ingest(ctx, st, old, nil, before); err != nil {
+		return err
+	}
+	es = append(es, roaming(false)...)
+	es = append(es, gateway())
+	nets, rules := siteNetworks()
+	obs := proto.Observation{Version: proto.Version, Source: "demo", ObservedAt: now, Entities: es, Networks: nets, NetworkRules: rules}
 	if _, err := inventory.Ingest(ctx, st, obs, nil, now); err != nil {
 		return err
 	}

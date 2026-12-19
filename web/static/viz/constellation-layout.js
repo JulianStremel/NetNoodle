@@ -1,10 +1,14 @@
 // Constellation: data model, force layout and geometry. No DOM here, so
 // Node can run it (tests, timing). The view is in constellation.js.
 //
-// Model: one cluster per network (/24 or /64) plus a "no address" cluster.
-// A device sits in the cluster of its networks; a device without an
-// address sits with its host. A device in several networks is a bridge:
-// its anchor is between the clusters. Guests orbit their host.
+// Model: one cluster per network plus a "no address" cluster. A device
+// sits in the cluster of the networks it is in now; a device without an
+// address sits with its host. A device in several networks at the same
+// time (or a router) is a bridge: its anchor is between the clusters. A
+// network the device was in before gets an echo (n.echoes). Guests orbit
+// their host.
+
+import { currentNetworks, pastNetworks } from "./netroles.js";
 
 export const KINDS = new Set(["host", "vm", "container", "network-device", "unknown"]);
 export const NOADDR = "no address";
@@ -53,7 +57,7 @@ export function buildModel(graph, prev) {
       kind: KINDS.has(g.kind) ? g.kind : "unknown",
       r: starRadius(g), risk, b: bucket(risk), kev: +g.kev || 0,
       exposed: (g.services || []).filter((s) => s && s.exposed),
-      parent: -1, children: [], related: [], nets: [], home: [],
+      parent: -1, children: [], related: [], nets: [], home: [], echoes: [],
       x: p && Number.isFinite(p.x) ? p.x : NaN, y: p && Number.isFinite(p.y) ? p.y : NaN,
       vx: 0, vy: 0, fx: p ? p.fx : null, fy: p ? p.fy : null,
       ax: 0, ay: 0, orbit: 0, seed: seedOf(g.id),
@@ -83,22 +87,32 @@ export function buildModel(graph, prev) {
   const cluster = (id) => {
     let c = cById.get(id);
     if (!c) {
-      c = { i: clusters.length, id, risk: 0, members: [], core: [], x: NaN, y: NaN, R: 0, noaddr: id === NOADDR };
+      c = { i: clusters.length, id, name: "", risk: 0, members: [], core: [], before: 0, x: NaN, y: NaN, R: 0, noaddr: id === NOADDR };
       clusters.push(c);
       cById.set(id, c);
     }
     return c;
   };
   for (const nw of graph?.networks || []) {
-    if (nw && nw.id) cluster(String(nw.id)).risk = Math.max(0, Math.min(10, +nw.risk || 0));
+    if (!nw || !nw.id) continue;
+    const c = cluster(String(nw.id));
+    c.risk = Math.max(0, Math.min(10, +nw.risk || 0));
+    c.name = nw.name ? String(nw.name) : "";
   }
   for (const n of nodes) {
-    for (const k of n.g.networks || []) {
+    for (const k of currentNetworks(n.g)) {
       const c = cluster(String(k));
       if (n.nets.includes(c.i)) continue;
       n.nets.push(c.i);
       c.members.push(n.i);
       c.risk = Math.max(c.risk, n.risk);
+    }
+    for (const k of pastNetworks(n.g)) {
+      const c = cluster(String(k));
+      if (!n.nets.includes(c.i) && !n.echoes.includes(c.i)) {
+        n.echoes.push(c.i);
+        c.before++;
+      }
     }
   }
   // home: the clusters that anchor a device.
@@ -490,6 +504,17 @@ export function computeHulls(model, pad = 16) {
     }
     return { pts: h, cx, cy, rad, x0, y0, x1, y1 };
   });
+}
+
+// echoPoint is where the echo of device n in cluster ci sits: on a ring
+// inside the nebula, at an angle from the device seed.
+export function echoPoint(model, hulls, n, ci) {
+  const c = model.clusters[ci];
+  const h = hulls && hulls[ci];
+  const cx = h ? h.cx : c.x, cy = h ? h.cy : c.y;
+  const r = Math.max(14, (h ? h.rad : c.R) * 0.72);
+  const a = n.seed * Math.PI * 2 + ci * 0.7;
+  return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
 }
 
 // pick returns the device at world point (x, y) or -1.

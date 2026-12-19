@@ -135,6 +135,8 @@ func PrepareAgent(obs *proto.Observation, name string) error {
 	if len(obs.Entities) != 1 {
 		return ErrAgentShape
 	}
+	// Networks describe a whole site; an agent knows only its own host.
+	obs.Networks, obs.NetworkRules = nil, nil
 	e := &obs.Entities[0]
 	if len(e.Parent) > 0 || len(e.Children) > MaxAgentChildren {
 		return ErrAgentShape

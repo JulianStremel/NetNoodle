@@ -1,4 +1,6 @@
 // Pure data/layout code. No DOM, browser globals or dependencies.
+import { currentNetworks, homeNetwork, networkShort } from "./netroles.js";
+
 export const STAGES = ["Vulnerability", "Package", "Exposed service", "Device", "Host", "Network"];
 const num = (n) => Number.isFinite(Number(n)) ? Number(n) : 0;
 const risk = (n) => Math.max(0, Math.min(10, num(n)));
@@ -33,7 +35,9 @@ export function buildFlow(graph, options = {}) {
     return (!query || hay.includes(query)) && (!options.kevOnly || num(n.kev) > 0);
   }).sort(rankDevice);
   const hypervisor = (n) => n.parent && index.has(n.parent) ? n.parent : (n.children || []).length ? n.id : null;
-  const grouping = (n) => group === "network" ? (n.networks || [])[0] || "Unassigned network" : index.get(hypervisor(n))?.name || "No hypervisor";
+  // A device belongs to the network it is in now; an old address does not
+  // carry a vulnerability into a network.
+  const grouping = (n) => group === "network" ? (homeNetwork(n) ? networkShort(graph, homeNetwork(n)) : "Unassigned network") : index.get(hypervisor(n))?.name || "No hypervisor";
   const groupRisk = new Map();
   for (const n of eligible) groupRisk.set(grouping(n), Math.max(groupRisk.get(grouping(n)) || 0, risk(n.risk)));
 
@@ -84,9 +88,10 @@ export function buildFlow(graph, options = {}) {
       const matches = v ? (n.services || []).filter((s) => s.exposed && s.package && packageName(s.package) === packageName(v.package)) : [];
       const serviceKeys = new Set(matches.map((s) => spec(2, `${s.port}/${s.proto || "tcp"}`, `${s.port}/${s.proto || "tcp"}`, { exposed: true })));
       if (!serviceKeys.size) serviceKeys.add(spec(2, "unlinked", "No linked listener", { empty: true }));
-      for (const serviceKey of serviceKeys) for (const network of (n.networks || []).length ? n.networks : ["Unassigned"]) {
+      const nets = currentNetworks(n);
+      for (const serviceKey of serviceKeys) for (const network of nets.length ? nets : ["Unassigned"]) {
         rawPaths.push({ deviceId: n.id, vuln: v, risk: Math.max(risk(n.risk), risk(h?.risk)), kev: !!v?.kev,
-          keys: [vulnKey, packageKey, serviceKey, deviceKey, hostKey, spec(5, network, network)] });
+          keys: [vulnKey, packageKey, serviceKey, deviceKey, hostKey, spec(5, network, network === "Unassigned" ? network : networkShort(graph, network))] });
       }
     }
   }

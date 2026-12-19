@@ -197,3 +197,57 @@ func TestSkipsEntitiesWithoutIdentifiers(t *testing.T) {
 		t.Fatalf("r=%+v", r)
 	}
 }
+
+func TestIngestNetworks(t *testing.T) {
+	db := newDB(t)
+	ctx := context.Background()
+	obs := proto.Observation{Version: proto.Version, Source: "unifi", ObservedAt: t0,
+		Entities: []proto.Entity{{Kind: proto.KindNetworkDevice, Name: "gw", Identifiers: []proto.Identifier{strong("unifi.device", "d-1")}}},
+		Networks: []proto.Network{
+			{ID: "lan", Name: "Default", CIDRs: []string{"192.168.1.1/24", "bad"}, VLAN: 1, Purpose: "lan", Router: []proto.Identifier{strong("unifi.device", "d-1")}},
+			{ID: "lan"}, // duplicate
+			{ID: "x", Purpose: "nonsense", VLAN: 9999},
+		},
+		NetworkRules: []proto.NetworkRule{
+			{From: "lan", To: "x", Action: "allow"},
+			{From: "lan", To: "nope", Action: "allow"},
+			{From: "x", To: "lan", Action: "maybe"},
+		},
+	}
+	if _, err := inventory.Ingest(ctx, db, obs, nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	nets, rules, err := db.ListNetworks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nets) != 2 || nets[0].ID != "lan" || len(nets[0].CIDRs) != 1 || nets[0].CIDRs[0] != "192.168.1.0/24" || nets[0].RouterID == 0 ||
+		nets[1].Purpose != "" || nets[1].VLAN != 0 {
+		t.Fatalf("networks = %+v", nets)
+	}
+	if len(rules) != 1 || rules[0].From != "lan" || rules[0].To != "x" {
+		t.Fatalf("rules = %+v", rules)
+	}
+	// A later report replaces the set; one without networks keeps it.
+	obs.Networks, obs.NetworkRules = []proto.Network{{ID: "only"}}, nil
+	if _, err := inventory.Ingest(ctx, db, obs, nil, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	obs.Networks = nil
+	if _, err := inventory.Ingest(ctx, db, obs, nil, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	nets, rules, _ = db.ListNetworks(ctx)
+	if len(nets) != 1 || nets[0].ID != "only" || len(rules) != 0 {
+		t.Fatalf("after replace: %+v %+v", nets, rules)
+	}
+	// An agent cannot report networks.
+	agentObs := proto.Observation{Version: proto.Version, Source: "pc", Entities: []proto.Entity{{Kind: proto.KindHost, Identifiers: []proto.Identifier{weak("hostname", "pc")}}},
+		Networks: []proto.Network{{ID: "evil"}}}
+	if err := inventory.PrepareAgent(&agentObs, "pc"); err != nil {
+		t.Fatal(err)
+	}
+	if agentObs.Networks != nil {
+		t.Fatal("agent networks kept")
+	}
+}

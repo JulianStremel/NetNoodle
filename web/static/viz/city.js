@@ -509,6 +509,7 @@ export function mount(container, graph, kit) {
     const sub = fogged ? mix(pal.text, pal.plate, 0.6) : pal.text;
     line(D.outskirts ? "outskirts (no network)" : D.label, 0.5, d.y1 - PAD * 0.45, main, 700);
     const bits = [`${D.devices} device${D.devices === 1 ? "" : "s"}`];
+    if (D.before) bits.push(`${D.before} before`);
     if (D.kev) bits.push(`${D.kev} KEV`);
     bits.push(`worst ${kit.riskLabel(D.risk)}${D.risk ? " " + D.risk.toFixed(1) : ""}`);
     line(bits.join(" · "), 0.27, d.y1 - PAD * 0.12, sub, 500);
@@ -833,7 +834,7 @@ export function mount(container, graph, kit) {
         const D = L.districts[i];
         const x = (d.x0 + d.x1) / 2, y = d.y1 - 0.3;
         const sx = V.ox + (x - y) * k, sy = V.oy + (x + y) * k * 0.5 + 12;
-        const t = `${D.outskirts ? "outskirts" : D.label} · ${D.devices}${D.kev ? ` · ${D.kev} KEV` : ""}`;
+        const t = `${D.outskirts ? "outskirts" : D.label} · ${D.devices}${D.before ? ` (+${D.before} before)` : ""}${D.kev ? ` · ${D.kev} KEV` : ""}`;
         const w = c.measureText(t).width + 12;
         const r = [sx - w / 2, sy - 9, sx + w / 2, sy + 9];
         if (r[2] < 0 || r[0] > W || r[3] < 0 || r[1] > H || overlaps(...r)) return;
@@ -970,6 +971,7 @@ export function mount(container, graph, kit) {
       el("div", { class: "muted" }, roleText(n)),
     ];
     if ((n.ips || []).length) rows.push(el("div", {}, n.ips.slice(0, 3).join(", ") + (n.ips.length > 3 ? ` +${n.ips.length - 3}` : "")));
+    if ((n.memberships || []).length > 1) rows.push(el("div", { class: "muted" }, kit.membershipText(G, n)));
     rows.push(el("div", {}, chip(r), ` Risk ${kit.riskLabel(r)}${r ? " " + r.toFixed(1) : ""}`, n.kev > 0 ? el("span", { class: "city-kev" }, `KEV ${n.kev}`) : null));
     if (top) rows.push(el("div", {}, `Top: ${top.id} (${(+top.score || 0).toFixed(1)}) ${top.package || ""}`, top.kev ? " · KEV" : ""));
     if (lb.exposed) rows.push(el("div", { class: "muted" }, `${lb.exposed} exposed service${lb.exposed === 1 ? "" : "s"}`));
@@ -1192,6 +1194,7 @@ export function mount(container, graph, kit) {
       el("h3", {}, `${kit.kindGlyph[n.kind] || "?"} ${n.name || "#" + n.id}`),
       el("p", { class: "muted" }, roleText(n), " · ", D.outskirts ? "outskirts" : D.label),
       (n.ips || []).length ? el("p", { class: "city-mono" }, n.ips.join(", ")) : null,
+      (n.memberships || []).length > 1 ? el("p", { class: "muted" }, "Networks: ", kit.membershipText(G, n)) : null,
       el("p", { class: "city-risk" }, chip(r), ` ${kit.riskLabel(r)}${r ? " " + r.toFixed(1) : ""}`,
         n.kev > 0 ? el("span", { class: "city-kev" }, `KEV ${n.kev}`) : null,
         el("span", { class: "muted" }, ` · ${n.findings || 0} finding${n.findings === 1 ? "" : "s"}`)),

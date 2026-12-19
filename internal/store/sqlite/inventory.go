@@ -269,6 +269,7 @@ func (t *invTx) Merge(keep, drop int64) error {
 		{`UPDATE OR IGNORE services SET device_id = ? WHERE device_id = ?`, []any{keep, drop}},
 		{`UPDATE OR IGNORE device_sources SET device_id = ? WHERE device_id = ?`, []any{keep, drop}},
 		{`UPDATE devices SET parent_id = ? WHERE parent_id = ? AND id <> ?`, []any{keep, drop, keep}},
+		{`UPDATE networks SET router_id = ? WHERE router_id = ?`, []any{keep, drop}},
 		{`INSERT OR IGNORE INTO device_tags(device_id,tag) SELECT ?,tag FROM device_tags WHERE device_id=?`, []any{keep, drop}},
 		// Preserve decisions and signed order history; only mutable rows collide.
 		{`DELETE FROM proposals WHERE device_id=? AND state NOT IN ('auto','approved','rejected','ordered','done','failed','no-actor','reverted','resolved') AND EXISTS (SELECT 1 FROM proposals k WHERE k.device_id=? AND k.vuln_id=proposals.vuln_id AND k.action=proposals.action AND k.state NOT IN ('approved','rejected','ordered','done','failed','no-actor','reverted','resolved'))`, []any{drop, keep}},
@@ -342,6 +343,76 @@ func (t *invTx) SaveObservation(source string, at time.Time, payload []byte) err
 	return t.exec(`INSERT INTO observations(source, received_at, payload) VALUES (?, ?, ?)`, source, ts(at), payload)
 }
 
+func (t *invTx) PutNetworks(source string, nets []inventory.NetworkRecord, rules []proto.NetworkRule, at time.Time) error {
+	if err := t.exec(`DELETE FROM network_rules WHERE source = ?`, source); err != nil {
+		return err
+	}
+	if err := t.exec(`DELETE FROM networks WHERE source = ?`, source); err != nil {
+		return err
+	}
+	for _, n := range nets {
+		iso := 0
+		if n.Isolated {
+			iso = 1
+		}
+		if err := t.exec(`INSERT INTO networks(source, id, name, cidrs, vlan, purpose, zone, isolated, router_id, last_seen)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			source, n.ID, n.Name, marshal(n.CIDRs), n.VLAN, n.Purpose, n.Zone, iso, nullID(n.RouterID), ts(at)); err != nil {
+			return err
+		}
+	}
+	for _, r := range rules {
+		partial := 0
+		if r.Partial {
+			partial = 1
+		}
+		if err := t.exec(`INSERT INTO network_rules(source, from_id, to_id, action, partial, name) VALUES (?, ?, ?, ?, ?, ?)`,
+			source, r.From, r.To, r.Action, partial, r.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListNetworks returns the networks and network rules of all sources.
+func (s *DB) ListNetworks(ctx context.Context) ([]store.NetworkRow, []store.NetworkRuleRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT source, id, name, cidrs, vlan, purpose, zone, isolated, COALESCE(router_id, 0), last_seen
+		FROM networks ORDER BY source, id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	nets := []store.NetworkRow{}
+	for rows.Next() {
+		var n store.NetworkRow
+		var cidrs, last string
+		if err := rows.Scan(&n.Source, &n.ID, &n.Name, &cidrs, &n.VLAN, &n.Purpose, &n.Zone, &n.Isolated, &n.RouterID, &last); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		_ = json.Unmarshal([]byte(cidrs), &n.CIDRs)
+		n.LastSeen = parseTS(last)
+		nets = append(nets, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rr, err := s.db.QueryContext(ctx, `SELECT source, from_id, to_id, action, partial, name FROM network_rules ORDER BY source, from_id, to_id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rr.Close()
+	rules := []store.NetworkRuleRow{}
+	for rr.Next() {
+		var r store.NetworkRuleRow
+		if err := rr.Scan(&r.Source, &r.From, &r.To, &r.Action, &r.Partial, &r.Name); err != nil {
+			return nil, nil, err
+		}
+		rules = append(rules, r)
+	}
+	return nets, rules, rr.Err()
+}
+
 // PurgeObservations deletes raw observations received before t.
 func (s *DB) PurgeObservations(ctx context.Context, before time.Time) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM observations WHERE received_at < ?`, ts(before))
@@ -386,19 +457,26 @@ func (s *DB) ListDevices(ctx context.Context) ([]store.DeviceRow, error) {
 		return nil, err
 	}
 
-	ids, err := s.db.QueryContext(ctx, `SELECT device_id, kind, value, strength FROM device_ids ORDER BY device_id, kind, value`)
+	ids, err := s.db.QueryContext(ctx, `SELECT device_id, kind, value, strength, last_seen FROM device_ids ORDER BY device_id, kind, value`)
 	if err != nil {
 		return nil, err
 	}
 	for ids.Next() {
 		var dev int64
 		var id proto.Identifier
-		if err := ids.Scan(&dev, &id.Kind, &id.Value, &id.Strength); err != nil {
+		var seen string
+		if err := ids.Scan(&dev, &id.Kind, &id.Value, &id.Strength, &seen); err != nil {
 			ids.Close()
 			return nil, err
 		}
 		if i, ok := byID[dev]; ok {
 			out[i].Identifiers = append(out[i].Identifiers, id)
+			if id.Kind == "ip" {
+				if out[i].IPSeen == nil {
+					out[i].IPSeen = map[string]time.Time{}
+				}
+				out[i].IPSeen[id.Value] = parseTS(seen)
+			}
 		}
 	}
 	ids.Close()

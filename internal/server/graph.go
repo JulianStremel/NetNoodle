@@ -44,24 +44,30 @@ type GraphNode struct {
 	Reach         string   `json:"reach"`
 	ReachEvidence []string `json:"reach_evidence"`
 	routed        bool
-	Tags          []string       `json:"tags"`
-	ID            int64          `json:"id"`
-	Name          string         `json:"name"`
-	Kind          string         `json:"kind"`
-	Parent        int64          `json:"parent,omitempty"`
-	Children      []int64        `json:"children"`
-	IPs           []string       `json:"ips"`
-	MACs          []string       `json:"macs"`
-	Networks      []string       `json:"networks"`
-	Sources       []string       `json:"sources"`
-	Agent         bool           `json:"agent"` // reported by an agent (has package data)
-	Components    int            `json:"components"`
-	Services      []GraphService `json:"services"`
-	Findings      int            `json:"findings"`
-	KEV           int            `json:"kev"`
-	MaxScore      float64        `json:"max_score"`
-	MaxEPSS       float64        `json:"max_epss"`
-	Exposed       int            `json:"exposed"` // open findings in packages with an exposed service
+	Tags          []string `json:"tags"`
+	ID            int64    `json:"id"`
+	Name          string   `json:"name"`
+	Kind          string   `json:"kind"`
+	Parent        int64    `json:"parent,omitempty"`
+	Children      []int64  `json:"children"`
+	IPs           []string `json:"ips"`
+	MACs          []string `json:"macs"`
+	// Networks are all networks of the device: the current ones first
+	// (see Memberships), then the ones it was seen in before.
+	Networks []string `json:"networks"`
+	// Home is the network the device is in now (for a device in several
+	// at the same time, the one seen last; for a router, its own address).
+	Home        string            `json:"home"`
+	Memberships []GraphMembership `json:"memberships"`
+	Sources     []string          `json:"sources"`
+	Agent       bool              `json:"agent"` // reported by an agent (has package data)
+	Components  int               `json:"components"`
+	Services    []GraphService    `json:"services"`
+	Findings    int               `json:"findings"`
+	KEV         int               `json:"kev"`
+	MaxScore    float64           `json:"max_score"`
+	MaxEPSS     float64           `json:"max_epss"`
+	Exposed     int               `json:"exposed"` // open findings in packages with an exposed service
 	// Risk is 0-10: the worst open finding (see findingWeight).
 	Risk float64 `json:"risk"`
 	// RelatedRisk is the highest risk of the host, its guests and the
@@ -76,19 +82,72 @@ type GraphNode struct {
 // riskiest first). RelatedRisk always covers all of them.
 const maxRelated = 50
 
+// Membership roles (D-076).
+const (
+	roleHome       = "home"       // the one network the device is in now
+	roleMultihomed = "multihomed" // one of several networks it is in now
+	roleRouter     = "router"     // the device routes this network
+	rolePast       = "past"       // seen there before, not now
+)
+
+// currentWindow: addresses seen within this time of the newest address
+// of a device are current. Sources poll at different times, so this is
+// longer than a poll interval.
+const currentWindow = time.Hour
+
+// GraphMembership is one network of a device.
+type GraphMembership struct {
+	Network  string    `json:"network"`
+	IPs      []string  `json:"ips"`
+	Role     string    `json:"role"`
+	LastSeen time.Time `json:"last_seen"`
+}
+
 // GraphNetwork is an address range with its devices.
 type GraphNetwork struct {
-	ID      string  `json:"id"` // CIDR
+	// ID is the first CIDR of the network, or "<source>:<id>" for a
+	// network without addresses (a site-to-site tunnel, the internet).
+	ID      string   `json:"id"`
+	Name    string   `json:"name,omitempty"`
+	CIDRs   []string `json:"cidrs"`
+	VLAN    int      `json:"vlan,omitempty"`
+	Purpose string   `json:"purpose,omitempty"` // lan | guest | vpn | remote | wan; empty if guessed
+	Zone    string   `json:"zone,omitempty"`
+	Source  string   `json:"source,omitempty"` // empty for a network guessed from addresses (/24, /64)
+	Router  int64    `json:"router,omitempty"` // device that routes it
+	// Devices are in the network now (home, multihomed, router), Echoes
+	// were in it before.
 	Devices []int64 `json:"devices"`
-	Risk    float64 `json:"risk"` // highest device risk
+	Echoes  []int64 `json:"echoes"`
+	Risk    float64 `json:"risk"` // highest risk of Devices
+}
+
+// GraphRule tells whether new connections from network From reach To.
+type GraphRule struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Action  string `json:"action"` // allow | block
+	Partial bool   `json:"partial"`
+	Name    string `json:"name,omitempty"`
+	Source  string `json:"source"`
+}
+
+// GraphRouting is the input of the routing view: every network (also
+// those without devices) and the rules between them.
+type GraphRouting struct {
+	Networks []GraphNetwork `json:"networks"`
+	Rules    []GraphRule    `json:"rules"`
+	Routers  []int64        `json:"routers"`
 }
 
 // Graph is the response of GET /api/graph.
 type Graph struct {
-	Generated time.Time      `json:"generated"`
-	Nodes     []GraphNode    `json:"nodes"`
-	Networks  []GraphNetwork `json:"networks"`
-	Stats     map[string]int `json:"stats"`
+	Generated time.Time   `json:"generated"`
+	Nodes     []GraphNode `json:"nodes"`
+	// Networks have at least one device other than their router.
+	Networks []GraphNetwork `json:"networks"`
+	Routing  GraphRouting   `json:"routing"`
+	Stats    map[string]int `json:"stats"`
 }
 
 func isExposed(addr string) bool {
@@ -133,7 +192,14 @@ func findingWeight(score float64, kev bool, reach string, epss float64) float64 
 }
 
 func buildGraph(devs []store.DeviceRow, fs []store.FindingRow, svcs []store.DeviceService, now time.Time) Graph {
-	g := Graph{Generated: now, Nodes: make([]GraphNode, 0, len(devs)), Networks: []GraphNetwork{}, Stats: map[string]int{"reach.local": 0, "reach.tunnel": 0, "reach.internet": 0}}
+	return buildGraphNets(devs, fs, svcs, nil, nil, now)
+}
+
+// buildGraphNets is buildGraph with the networks that sources reported.
+func buildGraphNets(devs []store.DeviceRow, fs []store.FindingRow, svcs []store.DeviceService, nets []store.NetworkRow, rules []store.NetworkRuleRow, now time.Time) Graph {
+	g := Graph{Generated: now, Nodes: make([]GraphNode, 0, len(devs)), Networks: []GraphNetwork{},
+		Routing: GraphRouting{Networks: []GraphNetwork{}, Rules: []GraphRule{}, Routers: []int64{}},
+		Stats:   map[string]int{"reach.local": 0, "reach.tunnel": 0, "reach.internet": 0}}
 	idx := map[int64]int{}
 	routes := routedNetworks(devs)
 	reaches := map[int64]deviceReach{}
@@ -143,18 +209,11 @@ func buildGraph(devs []store.DeviceRow, fs []store.FindingRow, svcs []store.Devi
 		n := GraphNode{
 			Reach: r.level, ReachEvidence: r.evidence, routed: r.routed,
 			Tags: append([]string{}, d.Tags...), ID: d.ID, Name: d.Name, Kind: d.Kind, Parent: d.ParentID, Children: []int64{},
-			IPs: []string{}, MACs: []string{}, Networks: []string{}, Sources: d.Sources,
+			IPs: []string{}, MACs: []string{}, Networks: []string{}, Memberships: []GraphMembership{}, Sources: d.Sources,
 			Components: d.Components, Services: []GraphService{}, Findings: d.Findings, KEV: d.KEV,
 			MaxScore: d.MaxScore, Related: []int64{}, Top: []GraphVuln{}, LastSeen: d.LastSeen,
 		}
 		n.IPs = append(n.IPs, deviceIPs(d)...)
-		nets := map[string]bool{}
-		for _, ip := range n.IPs {
-			if k := networkOf(ip); k != "" && !nets[k] {
-				nets[k] = true
-				n.Networks = append(n.Networks, k)
-			}
-		}
 		for _, id := range d.Identifiers {
 			switch id.Kind {
 			case "mac":
@@ -295,22 +354,7 @@ func buildGraph(devs []store.DeviceRow, fs []store.FindingRow, svcs []store.Devi
 		sort.Slice(n.Related, func(a, b int) bool { return n.Related[a] < n.Related[b] })
 	}
 	// Networks.
-	byNet := map[string]*GraphNetwork{}
-	for _, n := range g.Nodes {
-		for _, k := range n.Networks {
-			nw := byNet[k]
-			if nw == nil {
-				nw = &GraphNetwork{ID: k, Devices: []int64{}}
-				byNet[k] = nw
-			}
-			nw.Devices = append(nw.Devices, n.ID)
-			nw.Risk = max(nw.Risk, n.Risk)
-		}
-	}
-	for _, nw := range byNet {
-		g.Networks = append(g.Networks, *nw)
-	}
-	sort.Slice(g.Networks, func(a, b int) bool { return g.Networks[a].ID < g.Networks[b].ID })
+	buildNetworks(&g, devs, nets, rules)
 	// Stats.
 	for _, n := range g.Nodes {
 		g.Stats["devices"]++
@@ -355,7 +399,12 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, buildGraph(devs, fs, svcs, s.now()))
+	nets, rules, err := s.st.ListNetworks(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, buildGraphNets(devs, fs, svcs, nets, rules, s.now()))
 }
 
 // RelatedDevice is a device that shares a hypervisor with another one.
