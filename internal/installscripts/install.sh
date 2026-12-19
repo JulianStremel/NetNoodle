@@ -80,8 +80,8 @@ rollback() {
     while IFS='|' read -r type target; do
         # Refuse a corrupt journal, including paths outside the install root.
         case $type in
-            unit) case $target in nn-*.service) systemctl stop "$target" || rollback_bad=1; systemctl disable "$target" || rollback_bad=1 ;; *) rollback_bad=1 ;; esac ;;
-            file) case $target in *'/../'*|*'/..'|*'/./'*) rollback_bad=1 ;; "$install_root"/*|"$unit_root"/nn-*.service) rm -f -- "$target" || rollback_bad=1 ;; *) rollback_bad=1 ;; esac ;;
+            unit) case $target in nn-*.service|nn-*.timer) systemctl stop "$target" || rollback_bad=1; systemctl disable "$target" || rollback_bad=1 ;; *) rollback_bad=1 ;; esac ;;
+            file) case $target in *'/../'*|*'/..'|*'/./'*) rollback_bad=1 ;; "$install_root"/*|"$unit_root"/nn-*.service|"$unit_root"/nn-*.timer) rm -f -- "$target" || rollback_bad=1 ;; *) rollback_bad=1 ;; esac ;;
             dir) case $target in *'/../'*|*'/..'|*'/./'*) rollback_bad=1 ;; "$install_root"/*) rm -rf -- "$target" || rollback_bad=1 ;; *) rollback_bad=1 ;; esac ;;
             user) case $target in nni-*) if id "$target" >/dev/null 2>&1; then userdel "$target" || rollback_bad=1; fi ;; *) rollback_bad=1 ;; esac ;;
             *) rollback_bad=1 ;;
@@ -311,6 +311,18 @@ main() {
     record unit "$unit"
     systemctl daemon-reload; systemctl enable --now "$unit"
     systemctl is-active --quiet "$unit"
+    case $kind in agent*)
+        # Self-update (lifecycle.md section 4): a root oneshot started by a
+        # timer. The agent service itself cannot write its binary.
+        upd=nn-$name-update
+        make_file "$unit_root/$upd.service" || fail 'Updater unit exists.'
+        make_file "$unit_root/$upd.timer" || fail 'Updater timer exists.'
+        printf '[Unit]\nDescription=netnoodle agent updater (%s)\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=oneshot\nExecStart=%s/%s --config %s self-update tick --service %s\nTimeoutStartSec=20min\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nReadWritePaths=%s\n' "$name" "$install_home" "$binary" "$config" "$unit" "$install_home" > "$unit_root/$upd.service"
+        printf '[Unit]\nDescription=netnoodle agent update check (%s)\n[Timer]\nOnBootSec=5min\nOnUnitInactiveSec=15min\nRandomizedDelaySec=5min\n[Install]\nWantedBy=timers.target\n' "$name" > "$unit_root/$upd.timer"
+        chmod 644 "$unit_root/$upd.service" "$unit_root/$upd.timer"
+        record unit "$upd.timer"
+        systemctl daemon-reload; systemctl enable --now "$upd.timer" ;;
+    esac
     report service
     stage=communication
     deadline=$(($(date +%s) + 120))

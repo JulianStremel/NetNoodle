@@ -23,6 +23,8 @@ type Server struct {
 	integrations *integrationSupervisor
 	onboard      *onboardState
 	updateMu     sync.Mutex
+	agentUpdMu   sync.Mutex
+	agentFiles   agentReleaseCache
 	// ingestSlots bounds how many observation bodies are read at the same
 	// time (security review 2026-11-20: 60 parallel 64 MiB bodies).
 	ingestSlots chan struct{}
@@ -93,6 +95,9 @@ func (s *Server) Handler() http.Handler {
 	// Component protocol.
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
 	mux.HandleFunc("POST /v1/enroll", s.handleEnroll)
+	mux.HandleFunc("GET /v1/agent/update", s.requirePeer(s.handleAgentUpdate, store.RoleAgent))
+	mux.HandleFunc("GET /v1/agent/update/files/{name}", s.requirePeer(s.handleAgentUpdateFile, store.RoleAgent))
+	mux.HandleFunc("POST /v1/agent/update/status", s.requirePeer(s.handleAgentUpdateStatus, store.RoleAgent))
 	mux.HandleFunc("POST /v1/observations", s.requirePeer(s.handleObservations, store.RoleSource, store.RoleAgent))
 	mux.HandleFunc("POST /v1/actor/hello", s.requirePeer(s.handleActorHello, store.RoleActor))
 	mux.HandleFunc("GET /v1/orders", s.requirePeer(s.handleActorOrders, store.RoleActor))
@@ -109,6 +114,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/update", requireUser(s.handleUpdate))
 	mux.HandleFunc("POST /api/update", requireUser(s.handleRequestUpdate))
 	mux.HandleFunc("POST /api/update/rollback", requireUser(s.handleRollbackUpdate))
+	mux.HandleFunc("GET /api/agent-updates", requireUser(s.handleAgentUpdates))
+	mux.HandleFunc("PUT /api/agent-updates", requireUser(s.handleSetAgentUpdates))
+	mux.HandleFunc("POST /api/agent-updates/peers/{id}", requireUser(s.handleAgentPeerUpdate))
 	mux.HandleFunc("GET /api/overview", requireUser(s.handleOverview))
 	mux.HandleFunc("GET /api/findings", requireUser(s.handleFindings))
 	mux.HandleFunc("POST /api/intel/refresh", requireUser(s.handleIntelRefresh))

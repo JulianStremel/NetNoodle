@@ -125,7 +125,7 @@ function Remove-Install {
             $pair = $entry.Split([char[]]'|', 2)
             if ($pair.Count -ne 2) { throw 'Invalid journal.' }
             if ($pair[0] -eq 'task') {
-                if ($pair[1] -cnotmatch '^nn-[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') { throw 'Invalid task name.' }
+                if ($pair[1] -cnotmatch '^nn-[A-Za-z0-9][A-Za-z0-9._-]{0,62}(-update)?$') { throw 'Invalid task name.' }
                 if (Get-ScheduledTask -TaskName $pair[1] -ErrorAction SilentlyContinue) {
                     Stop-ScheduledTask -TaskName $pair[1]
                     Unregister-ScheduledTask -TaskName $pair[1] -Confirm:$false
@@ -373,6 +373,18 @@ try {
     $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount -RunLevel Limited
     $null = Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $taskSettings -Principal $taskPrincipal
     Start-ScheduledTask -TaskName $taskName
+    if ($script:Setup.kind -eq 'agent') {
+        # Self-update (lifecycle.md section 4): a SYSTEM task checks the server
+        # every 15 minutes. The agent task (LOCAL SERVICE) cannot write its binary.
+        $updateTask = $taskName + '-update'
+        if (Get-ScheduledTask -TaskName $updateTask -ErrorAction SilentlyContinue) { throw 'Task already exists.' }
+        $updateAction = New-ScheduledTaskAction -Execute $binary -Argument ('--config "' + $config + '" self-update tick --service ' + $taskName) -WorkingDirectory $homePath
+        $updateTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(5)) -RepetitionInterval (New-TimeSpan -Minutes 15)))
+        $updateSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew -StartWhenAvailable
+        Record-Resource 'task' $updateTask
+        $updatePrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+        $null = Register-ScheduledTask -TaskName $updateTask -Action $updateAction -Trigger $updateTriggers -Settings $updateSettings -Principal $updatePrincipal
+    }
     Report-Step 'service'
     $stage = 'communication'
     $deadline = [DateTime]::UtcNow.AddSeconds(120)

@@ -321,3 +321,26 @@ func TestPowerShellTaskUsesLocalServiceSID(t *testing.T) {
 		t.Fatal("install.ps1 must register the task for LOCAL SERVICE by SID")
 	}
 }
+
+// Agent self-update: the installers add a root/SYSTEM updater that the
+// journal removes again.
+func TestInstallersAddAgentUpdater(t *testing.T) {
+	sh, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`self-update tick --service %s`, `record unit "$upd.timer"`, `nn-*.service|nn-*.timer)`, `"$unit_root"/nn-*.timer)`, `ReadWritePaths=%s\n' "$name" "$install_home" "$binary" "$config" "$unit" "$install_home"`} {
+		if !strings.Contains(string(sh), want) {
+			t.Errorf("install.sh lacks %q", want)
+		}
+	}
+	ps, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`self-update tick --service ' + $taskName`, `New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount`, `Record-Resource 'task' $updateTask`, `{0,62}(-update)?$`} {
+		if !strings.Contains(string(ps), want) {
+			t.Errorf("install.ps1 lacks %q", want)
+		}
+	}
+}

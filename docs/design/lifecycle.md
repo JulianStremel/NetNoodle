@@ -71,6 +71,8 @@ On a VM without containers, the same updater replaces the `nn-server` binary ins
 
 ## 4. Agent and actor update (self-update, controlled by the server)
 
+> **Implemented for `nn-agent` (D-076).** Deviations from the plan below: the upstream signature is an offline Ed25519 release key (`SHA256SUMS.ed25519`, key built into the agent), not Sigstore, because the agent cannot verify Sigstore bundles without a large dependency. The root updater (`nn-agent self-update tick`) also downloads and checks the files itself (from the server's cache, `/v1/agent/update/files/…`), so there is no staging directory that the unprivileged agent could write. The local server signature is an ECDSA signature of the offer statement with the server's TLS key, which the agent pins. "Healthy" is the first report of the new version after the swap (set by the server); `*.prev` is kept until the next update. The updater waits for health in the same run, with the old code still in memory; a new binary that cannot even start the updater is not rolled back automatically (`nn-agent.prev self-update rollback`). Actors (Go) are not covered yet.
+
 Signatures: each binary has two signatures — the upstream release signature (CI, Sigstore or an offline release key) and the signature of the local server at download time. A peer installs only a binary that has both. A compromised server can thus not distribute its own code.
 
 States in `/var/lib/<program>/update-state.json`:

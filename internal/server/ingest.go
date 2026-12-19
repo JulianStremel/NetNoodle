@@ -197,6 +197,7 @@ func (s *Server) acceptObservation(ctx context.Context, p store.Peer, raw []byte
 			if err := s.st.SetPeerVersion(ctx, p.ID, v); err != nil {
 				return inventory.Result{}, http.StatusInternalServerError, errIngest
 			}
+			s.agentReported(ctx, p, v)
 		}
 	}
 	if p.Provisional {

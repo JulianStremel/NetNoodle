@@ -109,6 +109,9 @@ jobs:
         working-directory: agent
         env:
           NN_VERSION: ${{ github.ref_name }}
+          # Release public key for self-update (docs/guide/agents.md); empty
+          # means the agent refuses to update itself.
+          NN_RELEASE_PUBKEY: ${{ vars.NN_RELEASE_PUBKEY }}
         run: |
           target=${{ matrix.target }}
           cross=${{ matrix.cross }}
@@ -157,6 +160,7 @@ jobs:
         working-directory: agent
         env:
           NN_VERSION: ${{ github.ref_name }}
+          NN_RELEASE_PUBKEY: ${{ vars.NN_RELEASE_PUBKEY }}
         run: cargo build --locked --release --target ${{ matrix.target }} -p nn-agent --bin nn-agent
       - name: package
         shell: pwsh
@@ -248,6 +252,30 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS
           cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      # Offline release signature that agents check before they update
+      # themselves (lifecycle.md section 4). The key never leaves this step.
+      - name: release signature for agent self-update
+        working-directory: dist
+        env:
+          KEY: ${{ secrets.NN_RELEASE_SIGNING_KEY }}
+          PUB: ${{ vars.NN_RELEASE_PUBKEY }}
+        run: |
+          set -eu
+          if [ -z "$PUB" ]; then
+            echo "::warning::NN_RELEASE_PUBKEY is not set: agents of this release cannot update themselves"
+            exit 0
+          fi
+          [ -n "$KEY" ] || { echo "NN_RELEASE_SIGNING_KEY is missing"; exit 1; }
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/release.pem"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/release.pem" -in SHA256SUMS -out "$RUNNER_TEMP/sig.bin"
+          rm -f "$RUNNER_TEMP/release.pem"
+          # Verify with the public key that the agents were built with.
+          printf '%s' "$PUB" | base64 -d > "$RUNNER_TEMP/pub.raw"
+          [ "$(wc -c < "$RUNNER_TEMP/pub.raw")" -eq 32 ]
+          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; cat "$RUNNER_TEMP/pub.raw"; } > "$RUNNER_TEMP/pub.der"
+          openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$RUNNER_TEMP/pub.der" -in SHA256SUMS -sigfile "$RUNNER_TEMP/sig.bin"
+          base64 -w0 "$RUNNER_TEMP/sig.bin" > SHA256SUMS.ed25519
       - name: create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
