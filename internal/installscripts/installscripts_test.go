@@ -291,3 +291,33 @@ if ([IO.Directory]::Exists($tree) -or -not [IO.File]::Exists($sentinel)) {throw 
 		t.Fatalf("security helpers: %v\n%s", err, out)
 	}
 }
+
+// Windows PowerShell 5.1 runs on .NET Framework, which has no
+// String.Split(string[], int) overload. A call like $s.Split(@('='), 2)
+// binds to Split(string[], StringSplitOptions) there and fails with
+// "cannot convert 2 to StringSplitOptions". pwsh accepts it, so the
+// syntax test cannot catch this; forbid the pattern statically.
+func TestPowerShellSplitCompatibleWithWindowsPowerShell(t *testing.T) {
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, ".Split(@(") {
+			t.Errorf("install.ps1:%d: use .Split([char[]]'x', n) for Windows PowerShell 5.1: %s", i+1, strings.TrimSpace(line))
+		}
+	}
+}
+
+// Account names such as "NT AUTHORITY\LOCAL SERVICE" are localized on
+// non-English Windows, so the task must name the account by SID.
+func TestPowerShellTaskUsesLocalServiceSID(t *testing.T) {
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, `-User 'NT AUTHORITY`) || !strings.Contains(s, `New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount`) {
+		t.Fatal("install.ps1 must register the task for LOCAL SERVICE by SID")
+	}
+}

@@ -302,7 +302,7 @@ impl ClientCertVerifier for ClientPin {
 }
 
 fn tls_config(state: &State) -> Result<Arc<ServerConfig>, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = client::crypto_provider();
     let pin = ClientPin {
         want: fingerprint(&state.server_fingerprint)?,
         provider: provider.clone(),
@@ -677,7 +677,7 @@ mod tests {
     fn client_verifier_requires_authentication() {
         let pin = ClientPin {
             want: [0; 32],
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: client::crypto_provider(),
         };
         assert!(pin.offer_client_auth());
         assert!(pin.client_auth_mandatory());
@@ -836,7 +836,7 @@ mod tests {
             identity: Option<&(String, String)>,
             version: &'static rustls::SupportedProtocolVersion,
         ) -> Arc<rustls::ClientConfig> {
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = client::crypto_provider();
             let verifier = TestAgentPin(ClientPin {
                 want: Sha256::digest(unhex(&self.cert).unwrap()).into(),
                 provider: provider.clone(),
