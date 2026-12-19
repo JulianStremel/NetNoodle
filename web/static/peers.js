@@ -17,11 +17,33 @@ function enrollHelp(role, token, fingerprint) {
 }
 
 function pairHelp(r) {
+  const inst = r.install || {};
+  const downloads = inst.downloads || [];
+  const mono = (text) => el("pre", { class: "mono" }, text);
+  const link = (href, text) => el("a", { href, download: "" }, text);
+  const archives = (prefix) => el("ul", {}, ...downloads.filter((d) => d.platform.startsWith(prefix)).map((d) =>
+    el("li", {}, el("a", { href: d.url, rel: "noopener" }, d.file),
+      d.sha256 ? el("span", { class: "muted mono" }, ` SHA-256 ${d.sha256}`) : null)));
   return el("div", { class: "card" },
-    el("h2", {}, `Pair the pull agent ${r.peer.name}`),
-    el("p", {}, "On the host of the agent, run this command. Then start the service (nn-agent serve). The server connects each minute until the pairing is complete."),
-    el("p", { class: "mono" }, r.command),
-    el("p", { class: "muted" }, `The code is valid until ${fmtTime(r.expires)}. Use it one time only.`));
+    el("h2", {}, `Install and pair the pull agent ${r.peer.name}`),
+    el("p", {}, "The agent host never connects to the server. Copy the installer to the host (SSH, RDP, USB) and run the command there. " +
+      "The installer downloads the agent from GitHub and checks its SHA-256. Without internet access on the host, also copy the release archive for its platform and add the archive option."),
+    inst.checksums ? null : el("p", { class: "error" }, "The server could not read the release checksums. Replace the SHA-256 placeholder with the value from SHA256SUMS of the release."),
+    el("h3", {}, "Linux (systemd)"),
+    el("p", {}, "1. Download ", link("/install-pull.sh", "install-pull.sh"), " and copy it to the host. Without internet access, also copy the archive:"),
+    archives("linux-"),
+    el("p", {}, "2. Run as root (without internet access add --archive <file>):"),
+    mono(inst.linux || r.command),
+    el("h3", {}, "Windows"),
+    el("p", {}, "1. Download ", link("/install-pull.ps1", "install-pull.ps1"), " and copy it to the host. Without internet access, also copy the archive:"),
+    archives("windows-"),
+    el("p", {}, "2. Run in PowerShell as Administrator, in the folder of the script (without internet access add -Archive <file>):"),
+    mono(inst.windows || ""),
+    el("p", { class: "muted" }, inst.allow_from
+      ? `The agent accepts connections only from ${inst.allow_from}, the address of this server in your browser. If the agent sees another address (NAT), change the allow option.`
+      : "Add the server address that the agent sees as allow option (--allow-from or -AllowFrom), so that the agent refuses other hosts."),
+    el("p", { class: "muted" }, "In the firewall, permit TCP from the server to the agent port only. The server tries to pair each minute until the table shows paired."),
+    el("p", { class: "muted" }, `The code is valid until ${fmtTime(r.expires)}. Use it one time only. If nn-agent is installed already: `, el("span", { class: "mono" }, r.command)));
 }
 
 function pullCard(data, out) {
@@ -100,7 +122,7 @@ function pullCard(data, out) {
 }
 
 function onboardWizard() {
-  const kind = el("select", {}, ["agent", "agent-pull", "scan", "actor-host", "actor-unifi", "actor-proxmox"].map((value) => el("option", { value }, value)));
+  const kind = el("select", {}, ["agent", "scan", "actor-host", "actor-unifi", "actor-proxmox"].map((value) => el("option", { value }, value)));
   const name = el("input", { required: true, maxlength: "63", pattern: "[A-Za-z0-9][A-Za-z0-9._-]{0,62}", placeholder: "web01" });
   const platform = el("select", {}, el("option", { value: "linux" }, "Linux"), el("option", { value: "windows" }, "Windows"));
   const password = el("input", { type: "password", required: true, maxlength: "1024", autocomplete: "current-password" });
@@ -160,7 +182,9 @@ function onboardWizard() {
     finally { password.value = ""; }
   } }, el("div", { class: "grid" }, el("label", {}, "Kind", kind), el("label", {}, "Name", name),
     el("label", {}, "Platform", platform), el("label", {}, "Confirm your password", password)), submit, message);
-  return el("div", { class: "card" }, el("h2", {}, "Add peer"), form, output);
+  return el("div", { class: "card" }, el("h2", {}, "Add peer"),
+    el("p", { class: "muted" }, "The device runs the command and connects to this server. For a host that must not connect to the server (for example in a DMZ), use Pull agents below."),
+    form, output);
 }
 
 async function page(root) {

@@ -48,14 +48,14 @@ The pull client key is not the key of the HTTPS server of nn-server. Thus, the t
 ## 4. Pairing
 
 1. The operator adds a pull agent on the **Peers** page: name, address (`host:port`), interval. The server makes a one-time pairing code (20 random bytes, base32 without padding, 32 characters). The code expires after 24 hours.
-2. The web interface shows the command for the DMZ host:
+2. The web interface shows the installation for the DMZ host. The DMZ host never connects to the server: the operator copies the installer (`/install-pull.sh` or `/install-pull.ps1`, public, no secrets) and, without internet access, the release archive of `nn-agent` to the host. The command contains the code, the pull client fingerprint, the listen address, the allow list and the SHA-256 checksums of the release archives (read by the server from SHA256SUMS of the GitHub release). The installer verifies the archive, installs the program and runs:
 
    ```
-   nn-agent pair --code <code> --server-fingerprint <pull client fingerprint> --listen <address>
+   NN_PAIR_CODE=<code> nn-agent pair --server-fingerprint <pull client fingerprint> --listen <address> [--allow-from <server address>]
    ```
 
    The agent makes its key and certificate (or keeps the existing key), and writes the state file. It shows its fingerprint.
-3. The operator starts the agent service (`nn-agent serve`).
+3. The installer starts the agent service (`nn-agent serve`: systemd unit on Linux, scheduled task as LOCAL SERVICE on Windows).
 4. The server connects to `GET /v1/pair` each minute until pairing is complete or the code expires. The server does not verify the agent certificate in this request. It records the SHA-256 fingerprint of the agent certificate from the TLS connection.
 5. The agent answers with a proof:
 

@@ -82,6 +82,8 @@ func (s *Server) Handler() http.Handler {
 	s.integrationRoutes(mux)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /install.ps1", s.handleInstallScript)
+	mux.HandleFunc("GET /install-pull.sh", s.handleInstallScript)
+	mux.HandleFunc("GET /install-pull.ps1", s.handleInstallScript)
 	mux.HandleFunc("GET /v1/install/manifest", s.handleInstallManifest)
 	mux.HandleFunc("POST /api/onboard", requireUser(s.handleCreateOnboard))
 	mux.HandleFunc("GET /api/onboard/{id}", requireUser(s.handleOnboardStatus))

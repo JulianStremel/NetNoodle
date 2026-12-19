@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -319,5 +320,114 @@ func TestPowerShellTaskUsesLocalServiceSID(t *testing.T) {
 	s := string(b)
 	if strings.Contains(s, `-User 'NT AUTHORITY`) || !strings.Contains(s, `New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount`) {
 		t.Fatal("install.ps1 must register the task for LOCAL SERVICE by SID")
+	}
+}
+
+func runPull(t *testing.T, script string, env ...string) string {
+	t.Helper()
+	file, err := filepath.Abs("install-pull.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(shell(t), "-c", script, "test", filepath.ToSlash(file))
+	cmd.Env = append(os.Environ(), append([]string{"NN_INSTALL_LIBRARY=1"}, env...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("shell: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+func TestPullShellSyntax(t *testing.T) {
+	for _, name := range []string{"sh", "dash", "bash"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if out, err := exec.Command(path, "-n", "install-pull.sh").CombinedOutput(); err != nil {
+			t.Fatalf("%s syntax: %v\n%s", name, err, out)
+		}
+	}
+}
+
+// The pull installer must work on hosts that cannot reach the server: it has
+// no server URL, no onboarding session and no pinned server request.
+func TestPullInstallersNeverContactServer(t *testing.T) {
+	for _, file := range []string{"install-pull.sh", "install-pull.ps1"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{"/v1/", "pinnedpubkey", "NN_EXPECTED_SERVER", "X-NN-Onboard-Secret", "7443"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s contains %q", file, bad)
+			}
+		}
+		if !strings.Contains(string(b), "https://github.com/JulianStremel/NetNoodle/releases/download") {
+			t.Errorf("%s: release source changed", file)
+		}
+	}
+}
+
+func TestPullShellValidation(t *testing.T) {
+	runPull(t, `. "$1"
+for v in 10.1.2.3:7444 0.0.0.0:7444 '[fd00::1]:7444'; do valid_listen "$v" || { echo "listen $v"; exit 1; }; done
+for v in rproxy:7444 10.1.2.3 '10.1.2.3:7444;id' '$(id):1' ''; do if valid_listen "$v"; then echo "listen $v"; exit 1; fi; done
+for v in 192.168.1.10 10.0.0.0/8 fd00::/64; do valid_net "$v" || { echo "net $v"; exit 1; }; done
+for v in 'a b' '1.2.3.4;id' host.example ''; do if valid_net "$v"; then echo "net $v"; exit 1; fi; done
+valid_version v0.1.0 && valid_version v0.1.0-rc.3
+if valid_version 0.1.0; then exit 1; fi
+if valid_version 'v1.2.3;id'; then exit 1; fi
+valid_hex64 `+strings.Repeat("a", 64)+`
+if valid_hex64 `+strings.Repeat("g", 64)+`; then exit 1; fi
+`)
+}
+
+func TestPullArchiveMembers(t *testing.T) {
+	root := t.TempDir()
+	f, err := os.Create(filepath.Join(root, "release.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, name := range []string{"nn-agent_v0.1.0_linux_x86_64/nn-agent", "nn-agent_v0.1.0_linux_x86_64/nn-agent-serve.service", "nn-agent_v0.1.0_linux_x86_64/nn-agent.service"} {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []io.Closer{tw, gz, f} {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runPull(t, `. "$1"; cd "$ROOT"; work=.
+check_archive_members release.tar.gz nn-agent_v0.1.0_linux_x86_64/nn-agent nn-agent_v0.1.0_linux_x86_64/nn-agent-serve.service
+if check_archive_members release.tar.gz nn-agent_v0.1.0_linux_aarch64/nn-agent nn-agent_v0.1.0_linux_aarch64/nn-agent-serve.service; then exit 1; fi`, "ROOT="+filepath.ToSlash(root))
+}
+
+func TestPullPowerShellSyntax(t *testing.T) {
+	path := ""
+	for _, name := range []string{"pwsh", "powershell"} {
+		if p, err := exec.LookPath(name); err == nil {
+			path = p
+			break
+		}
+	}
+	if path == "" {
+		t.Skip("PowerShell is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-Command", "exit 0").CombinedOutput(); err != nil {
+		t.Skipf("PowerShell cannot run: %v (%s)", err, out)
+	}
+	file, err := filepath.Abs("install-pull.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := fmt.Sprintf(`$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile('%s',[ref]$tokens,[ref]$errors) | Out-Null; if ($errors.Count) { $errors | Out-String | Write-Output; exit 1 }`, strings.ReplaceAll(file, "'", "''"))
+	if out, err := exec.Command(path, "-NoProfile", "-NonInteractive", "-Command", command).CombinedOutput(); err != nil {
+		t.Fatalf("syntax: %v\n%s", err, out)
 	}
 }
