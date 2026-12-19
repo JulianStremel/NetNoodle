@@ -190,6 +190,14 @@ Then the updater keeps the old binary as `nn-agent.prev`, restarts the agent and
 
 **One-time setup (maintainer):** run `sh scripts/release-key.sh` on a trusted machine. Store the private key as the GitHub Actions secret `NN_RELEASE_SIGNING_KEY` and the printed public key as the variable `NN_RELEASE_PUBKEY`. Release builds then contain the public key and `SHA256SUMS.ed25519`. Agents built without the key refuse to update themselves (`nn-agent self-update status` shows `"release_key": false`).
 
+**Tray icon (Windows).** The installer also installs `nn-tray.exe` and starts it at each sign-in (`HKLM\...\Run`, value `netnoodle-tray-<name>`). The icon is green (agent runs), amber (update available) or grey (agent stopped). Its menu shows version and update status and has:
+
+- **Check for updates now**: runs the updater with `--manual` in a window (UAC prompt). The server offers the update even in mode `manual`, but not in mode `off`.
+- **Stop agent / Start agent** (UAC prompt): stops and disables the agent task, or enables and starts it. While the agent is stopped, the updater installs nothing.
+- **Open web interface**.
+
+The tray runs without rights. It reads only `%ProgramData%\netnoodle\status\<name>.json`, which the SYSTEM updater writes (version, update state, server URL; no secrets).
+
 **Existing installations** (installed before self-update existed) have no updater and no release key: run the one-command installer once more (it offers `repair`).
 
 ## Procedure: pull mode (agent in a DMZ)

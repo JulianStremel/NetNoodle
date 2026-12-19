@@ -99,6 +99,9 @@ enum UpdateCmd {
         /// offers the update even if its rollout has not reached this peer.
         #[arg(long)]
         manual: bool,
+        /// Also write a status without secrets for the tray program here.
+        #[arg(long)]
+        status_file: Option<PathBuf>,
     },
     /// Print the updater state as JSON.
     Status,
@@ -178,16 +181,42 @@ fn self_update(cli: &Cli, cfg: &Config, cmd: UpdateCmd) -> Result<(), String> {
                 other => other.map(|_| ()),
             }
         }
-        UpdateCmd::Tick { manual, .. } => {
-            if update::release_key().is_none() {
-                return Err(
+        UpdateCmd::Tick {
+            manual,
+            status_file,
+            ..
+        } => {
+            let result = if update::release_key().is_none() {
+                Err(
                     "self-update is disabled: this build has no release key (NN_RELEASE_PUBKEY)"
-                        .into(),
+                        .to_string(),
+                )
+            } else {
+                update::check_privileges(&[&home, target.parent().unwrap_or(&home)])
+                    .and_then(|_| u.tick(manual))
+            };
+            if let Some(path) = status_file {
+                let message = match &result {
+                    Ok(m) | Err(m) => m.as_str(),
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let public = nn_agent::tray::PublicStatus::new(
+                    &creds.name,
+                    &creds.server,
+                    nn_agent::VERSION,
+                    &u.load(),
+                    message,
+                    now,
                 );
+                let data = serde_json::to_vec_pretty(&public).map_err(|e| e.to_string())?;
+                if let Err(e) = client::write_private(&path, &data) {
+                    eprintln!("nn-agent: status file: {e}");
+                }
             }
-            update::check_privileges(&[&home, target.parent().unwrap_or(&home)])?;
-            let out = u.tick(manual)?;
-            println!("{out}");
+            println!("{}", result?);
             Ok(())
         }
     }

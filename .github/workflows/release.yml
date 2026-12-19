@@ -161,7 +161,7 @@ jobs:
         env:
           NN_VERSION: ${{ github.ref_name }}
           NN_RELEASE_PUBKEY: ${{ vars.NN_RELEASE_PUBKEY }}
-        run: cargo build --locked --release --target ${{ matrix.target }} -p nn-agent --bin nn-agent
+        run: cargo build --locked --release --target ${{ matrix.target }} -p nn-agent --bin nn-agent --bin nn-tray
       - name: package
         shell: pwsh
         run: |
@@ -169,6 +169,7 @@ jobs:
           $out = "dist/nn-agent_${{ github.ref_name }}_windows_$arch"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item "agent/target/${{ matrix.target }}/release/nn-agent.exe" $out
+          Copy-Item "agent/target/${{ matrix.target }}/release/nn-tray.exe" $out
           Copy-Item README.md $out
           Compress-Archive -Path $out -DestinationPath "$out.zip"
           Remove-Item -Recurse $out

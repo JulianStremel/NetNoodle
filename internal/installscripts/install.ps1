@@ -80,9 +80,9 @@ function New-TrustedDirectory([string]$Path) {
     Assert-TrustedPath $Path
     Private-Path $Path $true
 }
-function Allow-Service([string]$Path, [string]$Rights) {
+function Allow-Service([string]$Path, [string]$Rights, [string]$Sid = 'S-1-5-19') {
     $acl = Get-Acl -LiteralPath $Path
-    $sid = New-Object Security.Principal.SecurityIdentifier('S-1-5-19')
+    $sid = New-Object Security.Principal.SecurityIdentifier($Sid)
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,$Rights,'ContainerInherit,ObjectInherit','None','Allow')))
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
@@ -130,11 +130,18 @@ function Remove-Install {
                     Stop-ScheduledTask -TaskName $pair[1]
                     Unregister-ScheduledTask -TaskName $pair[1] -Confirm:$false
                 }
+            } elseif ($pair[0] -eq 'runkey') {
+                # Tray autostart; stop running trays so their files can go.
+                if ($pair[1] -cnotmatch '^netnoodle-tray-[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') { throw 'Invalid autostart name.' }
+                Remove-ItemProperty -LiteralPath $script:RunKey -Name $pair[1] -ErrorAction SilentlyContinue
+                $trayHome = [IO.Path]::GetFullPath((Join-Path $script:BinaryRoot $pair[1].Substring(15))).TrimEnd('\') + '\'
+                Get-Process -Name 'nn-tray' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path.StartsWith($trayHome, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
             } elseif ($pair[0] -eq 'file' -or $pair[0] -eq 'dir') {
                 $resolved = [IO.Path]::GetFullPath($pair[1])
                 $prefix = [IO.Path]::GetFullPath($script:InstallRoot).TrimEnd('\') + '\'
                 $binaryPrefix = [IO.Path]::GetFullPath($script:BinaryRoot).TrimEnd('\') + '\'
-                if (-not ($resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $resolved.StartsWith($binaryPrefix, [StringComparison]::OrdinalIgnoreCase))) { throw 'Journal path leaves the install root.' }
+                $statusPrefix = [IO.Path]::GetFullPath($script:StatusRoot).TrimEnd('\') + '\'
+                if (-not ($resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $resolved.StartsWith($binaryPrefix, [StringComparison]::OrdinalIgnoreCase) -or ($pair[0] -eq 'file' -and $resolved.StartsWith($statusPrefix, [StringComparison]::OrdinalIgnoreCase)))) { throw 'Journal path leaves the install root.' }
                 if (Test-Path -LiteralPath $resolved) { Assert-TrustedPath ([IO.Path]::GetDirectoryName($resolved)); Remove-SafeTree $resolved }
             } else { throw 'Unknown journal entry.' }
         } catch { $bad = $true; Write-Warning "Rollback failed for a journal entry: $($_.Exception.Message)" }
@@ -202,6 +209,9 @@ $platform = switch ($arch) { 'AMD64' { 'windows-x86_64' } 'ARM64' { 'windows-arm
 $dataRoot = Join-Path $env:ProgramData 'netnoodle'
 $script:InstallRoot = Join-Path $dataRoot 'install'
 $script:BinaryRoot = Join-Path $env:ProgramFiles 'netnoodle'
+# Public updater status for the tray: readable by signed-in users, written only by SYSTEM.
+$script:StatusRoot = Join-Path $dataRoot 'status'
+$script:RunKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 Assert-TrustedPath $script:InstallRoot
 Assert-TrustedPath $script:BinaryRoot
 if ($Uninstall) {
@@ -336,6 +346,14 @@ try {
         if ($entries.Count -ne 1 -or $entries[0].Length -gt 268435456) { throw 'Invalid archive members.' }
         # Extract a single known file to a fixed path. No archive path is used.
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $binary)
+        # Optional tray program (agent releases from D-076 on).
+        $trayEntries = @($zip.Entries | Where-Object { $_.Name -ceq 'nn-tray.exe' })
+        $tray = $null
+        if ($script:Setup.kind -eq 'agent' -and $trayEntries.Count -eq 1 -and $trayEntries[0].Length -le 268435456) {
+            $tray = Join-Path $binaryHome 'nn-tray.exe'
+            New-InstallFile $tray
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($trayEntries[0], $tray)
+        }
     } finally { $zip.Dispose() }
     $creds = Join-Path $homePath 'credentials.json'; $config = Join-Path $homePath 'config.json'
     New-InstallFile $creds; New-InstallFile $config
@@ -378,12 +396,28 @@ try {
         # every 15 minutes. The agent task (LOCAL SERVICE) cannot write its binary.
         $updateTask = $taskName + '-update'
         if (Get-ScheduledTask -TaskName $updateTask -ErrorAction SilentlyContinue) { throw 'Task already exists.' }
-        $updateAction = New-ScheduledTaskAction -Execute $binary -Argument ('--config "' + $config + '" self-update tick --service ' + $taskName) -WorkingDirectory $homePath
+        New-TrustedDirectory $script:StatusRoot
+        Allow-Service $script:StatusRoot 'ReadAndExecute' 'S-1-5-11'
+        $statusFile = Join-Path $script:StatusRoot "$($script:Setup.name).json"
+        New-InstallFile $statusFile
+        $updateAction = New-ScheduledTaskAction -Execute $binary -Argument ('--config "' + $config + '" self-update tick --service ' + $taskName + ' --status-file "' + $statusFile + '"') -WorkingDirectory $homePath
         $updateTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(5)) -RepetitionInterval (New-TimeSpan -Minutes 15)))
         $updateSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew -StartWhenAvailable
         Record-Resource 'task' $updateTask
         $updatePrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
         $null = Register-ScheduledTask -TaskName $updateTask -Action $updateAction -Trigger $updateTriggers -Settings $updateSettings -Principal $updatePrincipal
+        # First status for the tray right away.
+        Start-ScheduledTask -TaskName $updateTask
+        if ($tray) {
+            # Signed-in users may run the tray; it has no rights and reads only the status file.
+            Allow-Service $binaryHome 'ReadAndExecute' 'S-1-5-11'
+            $runName = 'netnoodle-tray-' + $script:Setup.name
+            Record-Resource 'runkey' $runName
+            Set-ItemProperty -LiteralPath $script:RunKey -Name $runName -Value ('"' + $tray + '" --name ' + $script:Setup.name)
+            # Start it for this user without administrator rights (explorer
+            # starts programs at the user's normal level).
+            try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $tray + '"') } catch { Write-Warning 'Start the tray icon by signing in again.' }
+        }
     }
     Report-Step 'service'
     $stage = 'communication'

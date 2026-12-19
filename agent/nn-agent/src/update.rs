@@ -45,6 +45,8 @@ const POLL: Duration = Duration::from_secs(15);
 const EXE: &str = ".exe";
 #[cfg(not(windows))]
 const EXE: &str = "";
+/// The Windows tray program, shipped in the same archive.
+const TRAY: &str = "nn-tray.exe";
 
 /// Name of the agent binary in release archives.
 pub fn binary_name() -> String {
@@ -421,6 +423,11 @@ pub trait Host {
     fn restart(&self) -> Result<(), String>;
     fn now(&self) -> i64;
     fn sleep(&self, d: Duration);
+    /// True if the agent service is stopped on purpose (tray "Stop agent").
+    /// No update is installed then: the new version could not report.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 pub struct Updater<'a> {
@@ -501,9 +508,17 @@ impl Updater<'_> {
                 ans.reason
             });
         };
+        if self.host.stopped() {
+            st.server_reason = format!(
+                "{} is available; start the agent to install it",
+                offer.version
+            );
+            self.save(&st)?;
+            return Ok(st.server_reason.clone());
+        }
         st.from = self.current.clone();
         st.to = offer.version.clone();
-        let bin = match self.prepare(&offer) {
+        let (bin, tray) = match self.prepare(&offer) {
             Ok(b) => b,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(self.work.join("staging"));
@@ -522,11 +537,47 @@ impl Updater<'_> {
         if let Err(e) = self.host.restart() {
             return self.rollback(st, &format!("restart failed: {e}"));
         }
-        self.wait_healthy(st)
+        let out = self.wait_healthy(st)?;
+        if let Some(tray) = tray {
+            self.swap_tray(&tray);
+        }
+        Ok(out)
     }
 
-    /// Downloads and checks everything; returns the new binary.
-    fn prepare(&self, o: &Offer) -> Result<Vec<u8>, String> {
+    /// Replaces the tray program (Windows) after a healthy update. Best
+    /// effort and without rollback: it runs in user sessions with no rights
+    /// and is not needed for reports. A running tray keeps the old version
+    /// until the next logon.
+    fn swap_tray(&self, bin: &[u8]) {
+        let tray = self.target.with_file_name(TRAY);
+        if !tray.exists() {
+            return;
+        }
+        let old = self.target.with_file_name(format!("nn-tray.old{EXE}"));
+        let new = self.target.with_file_name(format!(".nn-tray.new{EXE}"));
+        let _ = std::fs::remove_file(&new);
+        let result = (|| -> std::io::Result<()> {
+            match std::fs::remove_file(&old) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            write_new_file(&new, bin, true)?;
+            std::fs::rename(&tray, &old)?;
+            if let Err(e) = std::fs::rename(&new, &tray) {
+                let _ = std::fs::rename(&old, &tray);
+                return Err(e);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&new);
+            eprintln!("nn-agent: tray program not updated: {e}");
+        }
+    }
+
+    /// Downloads and checks everything; returns the new agent binary and,
+    /// on Windows installs with a tray, the new tray program.
+    fn prepare(&self, o: &Offer) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
         let _ = self
             .remote
             .report("downloading", &self.current, &o.version, "");
@@ -554,7 +605,12 @@ impl Updater<'_> {
                 return Err("not enough free disk space (3 x the binary size)".into());
             }
         }
-        Ok(bin)
+        let tray = if cfg!(windows) && self.target.with_file_name(TRAY).exists() {
+            extract(&o.asset, &archive, TRAY).ok()
+        } else {
+            None
+        };
+        Ok((bin, tray))
     }
 
     /// Writes the new binary next to the old one, keeps the old one as
@@ -839,7 +895,7 @@ impl Host for SystemHost {
                 "-NonInteractive",
                 "-Command",
                 &format!(
-                    "Stop-ScheduledTask -TaskName '{service}'; Start-ScheduledTask -TaskName '{service}'"
+                    "Stop-ScheduledTask -TaskName '{service}'; if ((Get-ScheduledTask -TaskName '{service}').State -ne 'Disabled') {{ Start-ScheduledTask -TaskName '{service}' }}"
                 ),
             ])
             .output()
@@ -862,6 +918,32 @@ impl Host for SystemHost {
     }
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d)
+    }
+    fn stopped(&self) -> bool {
+        let Some(service) = self.service.as_deref().filter(|s| valid_service(s)) else {
+            return false;
+        };
+        #[cfg(windows)]
+        let out = {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            std::process::Command::new(format!(
+                r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
+            ))
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("(Get-ScheduledTask -TaskName '{service}').State"),
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "Disabled")
+        };
+        #[cfg(not(windows))]
+        let out = std::process::Command::new("systemctl")
+            .args(["is-enabled", "--quiet", service])
+            .status()
+            .map(|s| !s.success());
+        out.unwrap_or(false)
     }
 }
 

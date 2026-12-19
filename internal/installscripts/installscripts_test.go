@@ -338,7 +338,9 @@ func TestInstallersAddAgentUpdater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`self-update tick --service ' + $taskName`, `New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount`, `Record-Resource 'task' $updateTask`, `{0,62}(-update)?$`} {
+	for _, want := range []string{`self-update tick --service ' + $taskName`, `New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount`, `Record-Resource 'task' $updateTask`, `{0,62}(-update)?$`,
+		// Tray: public status readable by Authenticated Users only, autostart in the journal.
+		`Allow-Service $script:StatusRoot 'ReadAndExecute' 'S-1-5-11'`, `--status-file "' + $statusFile`, `Record-Resource 'runkey' $runName`, `'^netnoodle-tray-[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'`} {
 		if !strings.Contains(string(ps), want) {
 			t.Errorf("install.ps1 lacks %q", want)
 		}
