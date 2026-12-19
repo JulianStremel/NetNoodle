@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -198,13 +200,123 @@ func viewPull(p store.PullPeer) pullView {
 }
 
 type pairInfo struct {
-	Peer    pullView  `json:"peer"`
-	Code    string    `json:"code"`
-	Expires time.Time `json:"expires"`
-	Command string    `json:"command"`
+	Peer    pullView    `json:"peer"`
+	Code    string      `json:"code"`
+	Expires time.Time   `json:"expires"`
+	Command string      `json:"command"`
+	Install pullInstall `json:"install"`
 }
 
-func (s *Server) pairInfo(p store.PullPeer) pairInfo {
+// pullDownload is one release archive of nn-agent for a pull agent host.
+type pullDownload struct {
+	Platform string `json:"platform"`
+	File     string `json:"file"`
+	URL      string `json:"url"`
+	SHA256   string `json:"sha256,omitempty"`
+}
+
+// pullInstall describes the offline installation of a pull agent. The agent
+// host never connects to the server: the operator copies the installer (and,
+// without internet access, the release archive) to the host.
+type pullInstall struct {
+	Version   string         `json:"version"`
+	Listen    string         `json:"listen"`
+	AllowFrom string         `json:"allow_from,omitempty"`
+	Checksums bool           `json:"checksums"`
+	Linux     string         `json:"linux"`
+	Windows   string         `json:"windows"`
+	Downloads []pullDownload `json:"downloads"`
+}
+
+var pullPlatforms = []string{"linux-x86_64", "linux-aarch64", "linux-armv7", "windows-x86_64", "windows-arm64"}
+
+// pullListen returns the address for nn-agent pair --listen. The agent binds
+// an IP address; for a host name it listens on all addresses of the port.
+func pullListen(address string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return address
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() == "" {
+		return net.JoinHostPort(ip.String(), port)
+	}
+	return "0.0.0.0:" + port
+}
+
+// pullAllowFrom guesses the server address that the agent sees: the IP
+// address in the Host header of the operator's request, if it is one.
+func pullAllowFrom(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil || ip.Zone() != "" || ip.IsLoopback() || ip.IsUnspecified() {
+		return ""
+	}
+	return ip.String()
+}
+
+func (s *Server) pullInstall(r *http.Request, p store.PullPeer, fp string) pullInstall {
+	in := pullInstall{Version: version.Version, Listen: pullListen(p.Address), AllowFrom: pullAllowFrom(r)}
+	tag := version.Version
+	var hashes map[string]string
+	base := releaseBase + "/" + tag + "/"
+	if releaseTag.MatchString(tag) {
+		// The server is usually allowed to reach GitHub; the agent host
+		// may not be. A short limit keeps the page responsive.
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		h, b, err := s.releaseHashes(ctx, tag)
+		cancel()
+		if err != nil {
+			s.log.Warn("pull install: release checksums unavailable", "err", err)
+		} else {
+			hashes, base = h, b
+		}
+	} else {
+		tag = "<release tag>"
+	}
+	var linuxSums, windowsSums []string
+	for _, platform := range pullPlatforms {
+		file, _, err := releaseAsset(tag, platform, "agent")
+		if err != nil {
+			continue
+		}
+		d := pullDownload{Platform: platform, File: file, URL: base + file, SHA256: hashes[file]}
+		in.Downloads = append(in.Downloads, d)
+		if d.SHA256 == "" {
+			continue
+		}
+		if strings.HasPrefix(platform, "linux-") {
+			linuxSums = append(linuxSums, d.SHA256)
+		} else {
+			windowsSums = append(windowsSums, d.SHA256)
+		}
+	}
+	in.Checksums = len(linuxSums) > 0 && len(windowsSums) > 0
+	if len(linuxSums) == 0 {
+		linuxSums = []string{"<SHA-256 from SHA256SUMS>"}
+	}
+	if len(windowsSums) == 0 {
+		windowsSums = []string{"<SHA-256 from SHA256SUMS>"}
+	}
+	linux := "sudo NN_PAIR_CODE=" + shellQuote(p.PairCode) + " sh install-pull.sh --version " + shellQuote(tag) +
+		" --server-fingerprint " + shellQuote(fp) + " --listen " + shellQuote(in.Listen)
+	windows := "$env:NN_PAIR_CODE=" + powershellQuote(p.PairCode) + "; powershell -NoProfile -ExecutionPolicy Bypass -File .\\install-pull.ps1 -Version " + powershellQuote(tag) +
+		" -ServerFingerprint " + powershellQuote(fp) + " -Listen " + powershellQuote(in.Listen)
+	if in.AllowFrom != "" {
+		linux += " --allow-from " + shellQuote(in.AllowFrom)
+		windows += " -AllowFrom " + powershellQuote(in.AllowFrom)
+	}
+	for _, sum := range linuxSums {
+		linux += " --sha256 " + shellQuote(sum)
+	}
+	windows += " -SHA256 " + powershellQuote(strings.Join(windowsSums, ",")) + "; Remove-Item Env:NN_PAIR_CODE"
+	in.Linux, in.Windows = linux, windows
+	return in
+}
+
+func (s *Server) pairInfo(r *http.Request, p store.PullPeer) pairInfo {
 	s.pull.mu.Lock()
 	fp := s.pull.clientFP
 	s.pull.mu.Unlock()
@@ -212,7 +324,8 @@ func (s *Server) pairInfo(p store.PullPeer) pairInfo {
 		Peer: viewPull(p), Code: p.PairCode, Expires: p.PairExpires,
 		// The code goes in the environment, not on the command line, where
 		// other local users could read it from the process list.
-		Command: "NN_PAIR_CODE=" + p.PairCode + " nn-agent pair --server-fingerprint " + fp + " --listen " + p.Address,
+		Command: "NN_PAIR_CODE=" + p.PairCode + " nn-agent pair --server-fingerprint " + fp + " --listen " + pullListen(p.Address),
+		Install: s.pullInstall(r, p, fp),
 	}
 }
 
@@ -280,7 +393,7 @@ func (s *Server) handleCreatePullPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := userFrom(r.Context())
 	s.event(r.Context(), "peer.pull.created", u.Name, "pull agent "+p.Name+" at "+p.Address+" created")
-	writeJSON(w, http.StatusOK, s.pairInfo(p))
+	writeJSON(w, http.StatusOK, s.pairInfo(r, p))
 }
 
 func (s *Server) handleNewPairCode(w http.ResponseWriter, r *http.Request) {
@@ -301,7 +414,7 @@ func (s *Server) handleNewPairCode(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _ := userFrom(r.Context())
 	s.event(r.Context(), "peer.pull.unpaired", u.Name, "pull agent "+p.Name+": new pairing code, pinned certificate removed")
-	writeJSON(w, http.StatusOK, s.pairInfo(p))
+	writeJSON(w, http.StatusOK, s.pairInfo(r, p))
 }
 
 func (s *Server) handlePullNow(w http.ResponseWriter, r *http.Request) {

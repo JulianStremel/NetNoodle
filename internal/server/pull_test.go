@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/JulianStremel/netnoodle/internal/pull"
 	pullhttps "github.com/JulianStremel/netnoodle/internal/pull/https"
 	"github.com/JulianStremel/netnoodle/internal/store"
+	"github.com/JulianStremel/netnoodle/internal/version"
 )
 
 // fakeAgent implements the agent side of docs/design/pull-mode.md.
@@ -190,3 +192,76 @@ func TestPullPeerValidation(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestPullInstallOffline(t *testing.T) {
+	old := version.Version
+	version.Version = "v1.2.3"
+	t.Cleanup(func() { version.Version = old })
+	ts, c, pw, s := newTestServerS(t)
+	post(t, c, ts.URL+"/api/login", "application/json", `{"user":"admin","password":"`+pw+`"}`)
+	_, fp, err := LoadOrCreatePullCert(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetPull(map[string]pull.Transport{}, fp)
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i, platform := range pullPlatforms {
+			asset, _, _ := releaseAsset(version.Version, platform, "agent")
+			fmt.Fprintf(w, "%s  %s\n", strings.Repeat(strconv.Itoa(i+1), 64), asset)
+		}
+	}))
+	defer fixture.Close()
+	s.SetInstallReleaseSource(fixture.URL, fixture.Client())
+
+	var info pairInfo
+	if code := doJSON(t, c, "POST", ts.URL+"/api/pull-peers", "", `{"name":"dmz01","address":"rproxy.dmz:7444","interval":"1h"}`, &info); code != 200 {
+		t.Fatalf("create = %d", code)
+	}
+	in := info.Install
+	if !in.Checksums || in.Listen != "0.0.0.0:7444" || in.AllowFrom != "" || len(in.Downloads) != 5 {
+		t.Fatalf("install = %+v", in)
+	}
+	// The commands need nothing from the server: no server URL, only the
+	// pairing inputs and the release checksums.
+	for _, cmd := range []string{in.Linux, in.Windows} {
+		if strings.Contains(cmd, strings.TrimPrefix(ts.URL, "https://")) || !strings.Contains(cmd, info.Code) || !strings.Contains(cmd, fp) || !strings.Contains(cmd, "v1.2.3") {
+			t.Fatalf("command = %s", cmd)
+		}
+	}
+	for _, want := range []string{"--sha256 '" + strings.Repeat("1", 64) + "'", "--sha256 '" + strings.Repeat("3", 64) + "'", "--listen '0.0.0.0:7444'", "sh install-pull.sh"} {
+		if !strings.Contains(in.Linux, want) {
+			t.Fatalf("linux command lacks %q: %s", want, in.Linux)
+		}
+	}
+	if strings.Contains(in.Linux, strings.Repeat("4", 64)) || !strings.Contains(in.Windows, "-SHA256 '"+strings.Repeat("4", 64)+","+strings.Repeat("5", 64)+"'") || !strings.Contains(in.Windows, `.\install-pull.ps1`) {
+		t.Fatalf("checksums per platform: %s | %s", in.Linux, in.Windows)
+	}
+	if in.Downloads[0].URL != fixture.URL+"/v1.2.3/nn-agent_v1.2.3_linux_x86_64.tar.gz" || in.Downloads[3].File != "nn-agent_v1.2.3_windows_amd64.zip" {
+		t.Fatalf("downloads = %+v", in.Downloads)
+	}
+
+	// The installers are public downloads without secrets.
+	for _, path := range []string{"/install-pull.sh", "/install-pull.ps1"} {
+		res, err := c.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Disposition"), "attachment") {
+			t.Fatalf("%s: %d %v", path, res.StatusCode, res.Header)
+		}
+	}
+}
+
+func TestPullListenAndAllow(t *testing.T) {
+	for in, want := range map[string]string{"10.1.2.3:7444": "10.1.2.3:7444", "[fd00::1]:7444": "[fd00::1]:7444", "rproxy:7444": "0.0.0.0:7444"} {
+		if got := pullListen(in); got != want {
+			t.Errorf("pullListen(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for host, want := range map[string]string{"192.168.178.104:7443": "192.168.178.104", "[fd00::2]:7443": "fd00::2", "nn.local:7443": "", "127.0.0.1:7443": "", "10.0.0.1": "10.0.0.1"} {
+		if got := pullAllowFrom(&http.Request{Host: host}); got != want {
+			t.Errorf("pullAllowFrom(%q) = %q, want %q", host, got, want)
+		}
+	}
+}
