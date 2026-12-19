@@ -6,7 +6,7 @@ How netnoodle decides on actions, the approval queue, and the actors that execut
 
 ## Actions page (decisions)
 
-For each new finding, the server decides on an action. In this version the server only records the decisions. Actors that execute actions come in a later version.
+For each new finding, the server decides on an action. Approved and automatic decisions become signed orders for an actor (section "Procedure: install an actor").
 
 1. The `rules` decider uses an ordered list of rules. The first rule that matches gives the tier and the action. The default rules:
 
@@ -38,7 +38,7 @@ To change the rules, set `deciders` in `netnoodle.json`, for example:
 
 ## Procedure: install an actor (dry run)
 
-An actor executes approved actions. In this version, `nn-actor` has only the `log` backend: it writes what it would do. Refer to [docs/design/actors.md](../design/actors.md).
+An actor executes approved actions. `nn-actor` has the backends `log` (writes only), `unifi`, `proxmox` and `host` (below). Refer to [docs/design/actors.md](../design/actors.md). You can also install an actor with one command from the **Peers** page (**Add peer**, kinds `actor-host`, `actor-unifi`, `actor-proxmox`); the steps below are the manual way.
 
 1. In the web interface, make a join token with the role `actor`.
 2. Enroll the actor:

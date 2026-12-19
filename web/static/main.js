@@ -9,5 +9,6 @@ import "./actions.js";
 import "./peers.js";
 import "./integrations.js";
 import "./system.js";
+import "./account.js";
 
 start();

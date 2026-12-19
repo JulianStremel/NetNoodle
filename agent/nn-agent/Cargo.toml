@@ -26,7 +26,7 @@ flate2.workspace = true
 nix = { version = "0.32", features = ["net", "fs", "user"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

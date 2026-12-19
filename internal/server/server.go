@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", requireUser(s.handleMe))
+	mux.HandleFunc("POST /api/me/password", requireUser(s.handleChangePassword))
 	mux.HandleFunc("GET /api/info", requireUser(s.handleInfo))
 	mux.HandleFunc("GET /api/update", requireUser(s.handleUpdate))
 	mux.HandleFunc("POST /api/update", requireUser(s.handleRequestUpdate))
@@ -279,10 +280,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.PurgeSessions(r.Context(), now)
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-	})
+	s.setSessionCookie(w, tok, exp)
 	s.event(r.Context(), "login", u.Name, "login from "+ip)
 	writeJSON(w, http.StatusOK, map[string]string{"user": u.Name})
 }
@@ -291,11 +289,22 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		_ = s.st.DeleteSession(r.Context(), HashToken(c.Value))
 	}
+	s.clearSessionCookie(w)
+	writeJSON(w, http.StatusOK, map[string]string{})
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, tok string, exp time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	})
-	writeJSON(w, http.StatusOK, map[string]string{})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
