@@ -8,11 +8,17 @@ package intel
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/JulianStremel/netnoodle/internal/proto"
 	"github.com/JulianStremel/netnoodle/internal/registry"
 )
+
+// ErrNotReady is returned (wrapped) by Match while a matcher still loads its
+// data in the background. It is not a failure: the matcher asks for a new
+// match when the data is ready, and earlier findings stay unchanged.
+var ErrNotReady = errors.New("data is still loading")
 
 // Vuln is one vulnerability in the server's normalized form.
 type Vuln struct {
